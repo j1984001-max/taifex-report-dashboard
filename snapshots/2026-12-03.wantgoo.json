@@ -2,5 +2,6 @@
   "date": "2026/12/03",
   "status": "pending",
   "reason": "SourceNotReady: 玩股網 futures 尚未載入 2026/12/03 表格；不使用舊日或空白數字",
-  "checkedAt": "2026-12-03T18:53:43+08:00"
+  "checkedAt": "2026-12-03T18:53:43+08:00",
+  "pendingNotificationId": 4519
 }
