@@ -1,8 +1,9 @@
 {
   "highLowTelegramItems": {
-    "text_0": 4509
+    "text_0": 4509,
+    "cards": 4510
   },
   "highLowTelegram": false,
   "date": "2026/12/03",
-  "updatedAt": "2026-12-03T15:15:42+08:00"
+  "updatedAt": "2026-12-03T15:15:47+08:00"
 }
