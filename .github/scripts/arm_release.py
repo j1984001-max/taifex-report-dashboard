@@ -12,7 +12,7 @@ from high_low_standby import REPO, TAIPEI, is_business_day, request_json
 def release_plan(now, delivery, upstream=None):
     now = now.astimezone(TAIPEI)
     today = now.strftime("%Y/%m/%d")
-    if not is_business_day(now) or not 15 <= now.hour < 19:
+    if not is_business_day(now) or now.hour < 15:
         return None
     ids = delivery.get("highLowTelegramMessageIds")
     if not (delivery.get("date") == today and delivery.get("highLowTelegram") is True

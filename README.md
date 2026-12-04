@@ -142,12 +142,16 @@ After a verified same-day fast push, `TAIFEX Next Release Backup` arms the
 next trading date using a GitHub environment wait timer. Waiting does not use
 a runner. The job wakes before the release, checks official source readiness
 and Telegram receipts, then dispatches the existing dated fast push if missing.
-Cloudflare and ordinary standby schedules remain independent.
+Cloudflare and ordinary standby schedules remain independent. An ordinary
+standby that starts between 08:00 and 09:59 Taipei waits four hours without
+a runner, then checks the same trading day. A failure after Telegram accepts
+the bundle does not discard its published receipt when planning the next day.
 
 For initial setup or after changing the standby holiday calendar, run
 `python3 .github/scripts/install_release_timers.py` to preview, then use
 `--apply` as a repository administrator. This creates only missing
 `taifex-wake-*h` timers. CI has no environment administration permission.
 To bootstrap after an outage, dispatch `high-low-prearm.yml` on main between
-15:00 and 18:59 Taipei after the current trading day's high-low receipt exists.
+15:00 and 23:59 Taipei after the current trading day's high-low receipt exists.
+This later window only arms a timer; it never sends the current day's report.
 A waiting backup is not evidence of delivery: inspect the dated delivery JSON.

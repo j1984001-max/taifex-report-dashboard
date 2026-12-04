@@ -15,7 +15,8 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    # The dated receipt, not a later verification step, proves delivery.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:

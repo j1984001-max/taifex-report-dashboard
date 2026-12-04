@@ -64,6 +64,10 @@ def prearmed_window(now: datetime, target_date: str) -> bool:
             and datetime_time(13, 45) <= now.time() < datetime_time(16, 31))
 
 
+def morning_wait(now: datetime) -> bool:
+    return is_business_day(now) and 8 <= now.hour < 10
+
+
 def cloudflare_cron_is_degraded() -> bool:
     try:
         payload = request_json("https://www.cloudflarestatus.com/api/v2/incidents/unresolved.json")
@@ -262,6 +266,10 @@ def main() -> None:
 
     now = datetime.now(TAIPEI)
     report_date = now.strftime("%Y/%m/%d")
+    scheduled_date = os.environ.get("STANDBY_SESSION_DATE", report_date)
+    if scheduled_date != report_date:
+        print(f"Expired standby for {scheduled_date}; no dispatch.")
+        return
     pinned_date = os.environ.get("STANDBY_TARGET_DATE")
     if pinned_date and not prearmed_window(now, pinned_date):
         raise RuntimeError(f"Prearmed runner outside target window: {pinned_date}, now {now.isoformat()}")

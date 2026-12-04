@@ -22,7 +22,7 @@ def receipt(now):
 class PrearmTests(unittest.TestCase):
     def test_target_is_next_session_and_runner_wakes_before_release(self):
         for day, target_day in [(26, 27), (27, 30)]:
-            for hour in range(15, 19):
+            for hour in range(15, 24):
                 for minute in (0, 57, 59):
                     now = moment(day, hour, minute)
                     plan = arm.release_plan(now, receipt(now))
@@ -30,6 +30,21 @@ class PrearmTests(unittest.TestCase):
                     self.assertEqual(plan["date"], f"2026/11/{target_day}")
                     self.assertTrue(standby.prearmed_window(wake, plan["date"]))
                     self.assertLess(wake.hour, 15)
+
+    def test_verifier_failure_after_delivery_still_arms(self):
+        today = moment(3, 15, 15, month=12)
+        run = {"run_started_at": "2026-12-03T07:11:23Z", "updated_at": "2026-12-03T07:16:04Z",
+               "conclusion": "failure"}
+        plan = arm.release_plan(today + timedelta(minutes=2), receipt(today), run)
+        self.assertEqual(plan["date"], "2026/12/04")
+        self.assertIsNone(arm.release_plan(today + timedelta(minutes=2), {}, run))
+
+    def test_early_standby_defers_instead_of_exiting_or_sending(self):
+        now = moment(4, 9, 30, month=12)
+        self.assertTrue(standby.morning_wait(now))
+        self.assertEqual((now + timedelta(hours=4)).hour, 13)
+        self.assertFalse(standby.morning_wait(now.replace(hour=10)))
+        self.assertFalse(standby.morning_wait(now + timedelta(days=1)))
 
     def test_no_duplicate_from_later_noop_and_no_old_or_partial_receipt(self):
         now = moment()

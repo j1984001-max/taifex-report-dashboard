@@ -24,7 +24,7 @@ def main():
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
     trading = [d for d in days if is_business_day(d)]
     gaps = {(b - a).days for a, b in zip(trading, trading[1:])}
-    hours = sorted({24 * gap - offset for gap in gaps for offset in range(1, 6)})
+    hours = sorted({4} | {24 * gap - offset for gap in gaps for offset in range(1, 11)})
     path = f"repos/{REPO}/environments"
     pages = gh("--paginate", "--slurp", path + "?per_page=100")
     existing = {v["name"]: v for page in pages for v in page["environments"]}

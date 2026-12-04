@@ -17,7 +17,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  clock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      date: ${{ steps.plan.outputs.date }}
+      delay: ${{ steps.plan.outputs.delay }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        working-directory: .github/scripts
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime
+          import os
+          from high_low_standby import TAIPEI, morning_wait
+          now = datetime.now(TAIPEI)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"date={now:%Y/%m/%d}", file=out)
+              print(f"delay={str(morning_wait(now)).lower()}", file=out)
+          PY
+
+  morning_wait:
+    needs: clock
+    if: github.event_name != 'push' && needs.clock.outputs.delay == 'true'
+    runs-on: ubuntu-24.04
+    environment: taifex-wake-4h
+    permissions: {}
+    steps:
+      - run: echo "Morning standby timer elapsed."
+
   standby:
+    needs: [clock, morning_wait]
+    if: ${{ !cancelled() && needs.clock.result == 'success' && (needs.morning_wait.result == 'success' || needs.morning_wait.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
@@ -43,6 +79,7 @@ jobs:
       - name: Wait for TAIFEX release and dispatch fast push
         env:
           GH_TOKEN: ${{ github.token }}
+          STANDBY_SESSION_DATE: ${{ needs.clock.outputs.date }}
           REQUEST_MIN_INTERVAL_SECONDS: "0.35"
           REQUEST_TIMEOUT_SECONDS: "15"
           REQUEST_MAX_RETRIES: "1"

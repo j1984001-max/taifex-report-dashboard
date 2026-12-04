@@ -7,6 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ScreenshotWorkflowTest(unittest.TestCase):
+    def test_receipt_not_upstream_conclusion_controls_next_release(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/high-low-prearm.yml").read_text())["jobs"]
+        self.assertNotIn("conclusion", jobs["plan"]["if"])
+        self.assertIn("needs.plan.outputs.date", jobs["standby"]["if"])
+
     def test_browser_jobs_use_the_supported_pinned_runner(self):
         browser_jobs = []
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
