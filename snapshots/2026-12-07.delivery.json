@@ -12,6 +12,9 @@
     4534
   ],
   "highLowTelegramDeliveredAt": "2026-12-07T15:24:36+08:00",
+  "weeklyTelegram": true,
+  "weeklyTelegramMessageId": 4535,
+  "weeklyTelegramDeliveredAt": "2026-12-07T15:24:40+08:00",
   "date": "2026/12/07",
-  "updatedAt": "2026-12-07T15:24:36+08:00"
+  "updatedAt": "2026-12-07T15:24:40+08:00"
 }
