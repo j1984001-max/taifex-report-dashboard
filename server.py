@@ -15,8 +15,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
+from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import wraps
 from html.parser import HTMLParser
@@ -193,6 +194,28 @@ REPORT_BUILD_DATE_CONTEXT: ContextVar[str | None] = ContextVar("report_build_dat
 REPORT_FAST_BUILD_CONTEXT: ContextVar[bool] = ContextVar("report_fast_build", default=False)
 
 
+@dataclass
+class FastFetchAttempt:
+    date: str
+    history: dict
+    pages: dict = field(default_factory=dict)
+    page_hits: int = 0
+    history_hits: int = 0
+
+
+FAST_FETCH_ATTEMPT: ContextVar[FastFetchAttempt | None] = ContextVar("fast_fetch_attempt", default=None)
+
+
+@contextmanager
+def fast_fetch_attempt(date: str, history: dict):
+    attempt = FastFetchAttempt(date, history)
+    token = FAST_FETCH_ATTEMPT.set(attempt)
+    try:
+        yield attempt
+    finally:
+        FAST_FETCH_ATTEMPT.reset(token)
+
+
 def cache_report_fetch(fetch):
     @wraps(fetch)
     def cached(*args, **kwargs):
@@ -201,7 +224,18 @@ def cache_report_fetch(fetch):
             return fetch(*args, **kwargs)
         key = (fetch.__name__, args, tuple(sorted(kwargs.items())))
         if key not in cache:
-            cache[key] = fetch(*args, **kwargs)
+            attempt = FAST_FETCH_ATTEMPT.get()
+            date = args[0] if args else kwargs.get("report_date")
+            historical = (attempt is not None and REPORT_FAST_BUILD_CONTEXT.get()
+                          and REPORT_BUILD_DATE_CONTEXT.get() == attempt.date and isinstance(date, str)
+                          and re.fullmatch(r"\d{4}/\d{2}/\d{2}", date) is not None and date < attempt.date)
+            if historical and key in attempt.history:
+                attempt.history_hits += 1
+                cache[key] = copy.deepcopy(attempt.history[key])
+            else:
+                cache[key] = fetch(*args, **kwargs)
+                if historical and cache[key]:
+                    attempt.history[key] = copy.deepcopy(cache[key])
         return cache[key]
     return cached
 
@@ -766,6 +800,13 @@ class _HardTimeout:
 
 
 def request_html(base: str, path: str, data: dict[str, str] | None = None) -> str:
+    scope = FAST_FETCH_ATTEMPT.get()
+    key = None
+    if scope and base == TAIFEX and data and data.get("queryDate") == scope.date:
+        key = (path, tuple(sorted(data.items())))
+        if key in scope.pages:
+            scope.page_hits += 1
+            return scope.pages[key]
     payload = urllib.parse.urlencode(data).encode() if data else None
     request = urllib.request.Request(f"{base}{path}", headers=HEADERS)
     for attempt in range(REQUEST_MAX_RETRIES + 1):
@@ -773,7 +814,10 @@ def request_html(base: str, path: str, data: dict[str, str] | None = None) -> st
             _throttle_request()
             with _HardTimeout(REQUEST_TIMEOUT_SECONDS):
                 with urllib.request.urlopen(request, data=payload, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                    return response.read().decode("utf-8", "ignore")
+                    html = response.read().decode("utf-8", "ignore")
+                    if key is not None and scope.date in html:
+                        scope.pages[key] = html
+                    return html
         except urllib.error.HTTPError as exc:
             if exc.code != 429 or attempt >= REQUEST_MAX_RETRIES:
                 raise
@@ -1494,22 +1538,14 @@ def parse_futures_contracts(table: list[list[str]]) -> list[dict[str, Any]]:
     return rows
 
 
-def fetch_futures_history_rows(report_date: str, count: int = 5) -> list[dict[str, Any]]:
-    history: list[dict[str, Any]] = []
-    current = datetime.strptime(report_date, "%Y/%m/%d") - timedelta(days=1)
-    checked = 0
+def prior_history_rows(report_date: str, count: int, fetch_fn) -> list[dict[str, Any]]:
+    prior = previous_business_day(report_date)
+    series = fetch_business_day_series(prior, count=count, fetch_fn=fetch_fn, max_lookback_days=20)
+    return [{"date": item["date"], "rows": item["value"]} for item in series]
 
-    while len(history) < count and checked < 20:
-        date_text = current.strftime("%Y/%m/%d")
-        try:
-            rows = fetch_futures_rows_for_date(date_text)
-            if rows:
-                history.append({"date": date_text, "rows": rows})
-        except Exception:
-            pass
-        current -= timedelta(days=1)
-        checked += 1
-    return history
+
+def fetch_futures_history_rows(report_date: str, count: int = 5) -> list[dict[str, Any]]:
+    return prior_history_rows(report_date, count, fetch_futures_rows_for_date)
 
 
 @cache_report_fetch
@@ -1863,20 +1899,7 @@ def aggregate_option_rows_by_institution(rows: list[dict[str, Any]]) -> list[dic
 
 
 def fetch_option_history_rows(report_date: str, count: int = 5) -> list[dict[str, Any]]:
-    history: list[dict[str, Any]] = []
-    current = datetime.strptime(report_date, "%Y/%m/%d") - timedelta(days=1)
-    checked = 0
-    while len(history) < count and checked < 20:
-        date_text = current.strftime("%Y/%m/%d")
-        try:
-            rows = fetch_option_rows_for_date(date_text)
-            if rows:
-                history.append({"date": date_text, "rows": rows})
-        except Exception:
-            pass
-        current -= timedelta(days=1)
-        checked += 1
-    return history
+    return prior_history_rows(report_date, count, fetch_option_rows_for_date)
 
 
 @cache_report_fetch

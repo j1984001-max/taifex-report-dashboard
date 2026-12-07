@@ -126,24 +126,15 @@ jobs:
         if: steps.delivery.outputs.done != 'true'
         run: pip install -r requirements.txt
 
-      - name: Check whether TAIFEX source tables are complete
-        id: source
-        if: steps.delivery.outputs.done != 'true'
-        env:
-          REQUEST_MIN_INTERVAL_SECONDS: "0.35"
-          REQUEST_TIMEOUT_SECONDS: "15"
-          REQUEST_MAX_RETRIES: "1"
-          REQUEST_RETRY_BASE_SECONDS: "2"
-        run: python3 .github/scripts/check_taifex_readiness.py --date "${{ steps.delivery.outputs.date }}"
-
       - name: Configure git author
-        if: steps.delivery.outputs.done != 'true' && steps.source.outputs.ready == 'true'
+        if: steps.delivery.outputs.done != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Publish latest snapshot first
-        if: steps.delivery.outputs.done != 'true' && steps.source.outputs.ready == 'true'
+      - name: Check official tables and publish latest snapshot first
+        id: source
+        if: steps.delivery.outputs.done != 'true'
         env:
           PUBLIC_BASE_URL: https://taifex-report-dashboard.onrender.com
           REPORT_MAX_RETRIES: "2"
@@ -154,7 +145,7 @@ jobs:
           REQUEST_RETRY_BASE_SECONDS: "2"
         run: |
           set -o pipefail
-          python3 -u send_daily_push.py --date "${{ steps.delivery.outputs.date }}" --snapshot-only --max-retries 2 --retry-delay 5 2>&1 | tee high-low-snapshot-result.json
+          python3 -u send_daily_push.py --date "${{ steps.delivery.outputs.date }}" --snapshot-only --defer-unready-source --max-retries 2 --retry-delay 5 2>&1 | tee high-low-snapshot-result.json
 
       - name: Cache Playwright browsers
         if: steps.delivery.outputs.done != 'true' && steps.source.outputs.ready == 'true'

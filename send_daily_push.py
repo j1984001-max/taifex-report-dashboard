@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, time as datetime_time
 from email.message import EmailMessage
 from http.server import ThreadingHTTPServer
@@ -27,6 +28,7 @@ from server import (
     build_telegram_important_date_lines,
     cache_key,
     cached_report,
+    fast_fetch_attempt,
     find_table,
     latest_business_day,
     parse_tables,
@@ -942,17 +944,57 @@ def taifex_source_is_ready(expected_date: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+def build_ready_report(expected_date: str, report_url: str, *, fast: bool, attempts: int,
+                       retry_delay: int, defer_unready: bool) -> dict | None:
+    history = {}
+    saw_ready_source = False
+    reason = "unknown"
+    for index in range(attempts):
+        with (fast_fetch_attempt(expected_date, history) if fast else nullcontext()) as scope:
+            source_ready, reason = taifex_source_is_ready(expected_date)
+            if source_ready:
+                saw_ready_source = True
+                try:
+                    started = time.monotonic()
+                    report, _ = cached_report(expected_date, report_url, force_refresh=True, fast_build=fast)
+                    ready, reason = report_is_ready(report, mode="minimal", expected_date=expected_date)
+                    print(json.dumps({
+                        "date": report["meta"]["date"], "reportBuildSeconds": round(time.monotonic() - started, 2),
+                        "reusedPageReads": scope.page_hits if scope else 0,
+                        "reusedHistoricalFetches": scope.history_hits if scope else 0,
+                    }), flush=True)
+                    if ready:
+                        return report
+                    history.clear()
+                except Exception as exc:
+                    if not isinstance(exc, (TimeoutError, ConnectionError, urllib.error.URLError)):
+                        history.clear()
+                    reason = f"完整報告建立失敗：{type(exc).__name__}: {exc}"
+        if index + 1 < attempts:
+            print(json.dumps({"waiting": True, "attempt": index + 1, "attempts": attempts,
+                              "expectedDate": expected_date, "reason": reason,
+                              "retryDelaySeconds": retry_delay}, ensure_ascii=False), flush=True)
+            time.sleep(retry_delay)
+    if defer_unready and not saw_ready_source and datetime.now(TW_TZ).time() < datetime_time(17, 45):
+        print(json.dumps({"date": expected_date, "sourceReady": False, "reason": reason}, ensure_ascii=False))
+        return None
+    raise RuntimeError(f"無法建立報表：{reason}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Send the daily TAIFEX snapshot, Telegram summary, and email.")
     parser.add_argument("--date", help="Target report date in YYYY/MM/DD. Defaults to latest available business day.")
     parser.add_argument("--chat-id", default=os.environ.get("TELEGRAM_CHAT_ID", DEFAULT_TELEGRAM_CHAT_ID), help="Telegram chat id.")
     parser.add_argument("--quick-only", action="store_true", help="Only send the quick overview and C/D screenshots (no full text, no email).")
     parser.add_argument("--high-low-only", action="store_true", help="Only send the high/low overview and high/low screenshots.")
+    parser.add_argument("--defer-unready-source", action="store_true", help="In snapshot mode, defer an early unpublished release without sending.")
     parser.add_argument("--force-high-low-resend", action="store_true", help="Resend high/low Telegram items even when delivery is already marked complete.")
     parser.add_argument("--snapshot-only", action="store_true", help="Only build and publish the JSON snapshot for the public site.")
     parser.add_argument("--max-retries", type=int, default=int(os.environ.get("REPORT_MAX_RETRIES", str(DEFAULT_MAX_RETRIES))), help="Max retries when the report is not ready.")
     parser.add_argument("--retry-delay", type=int, default=int(os.environ.get("REPORT_RETRY_DELAY_SECONDS", str(DEFAULT_RETRY_DELAY_SECONDS))), help="Retry delay in seconds when the report is not ready.")
     args = parser.parse_args()
+    if args.defer_unready_source and not args.snapshot_only:
+        parser.error("--defer-unready-source requires --snapshot-only")
 
     requested_date = args.date
     expected_date = requested_date or latest_business_day()
@@ -1006,7 +1048,6 @@ def main() -> None:
 
     report_url = f"{PUBLIC_BASE_URL}/?date={requested_date}" if requested_date else PUBLIC_BASE_URL
     attempts = args.max_retries + 1
-    last_reason = "unknown"
     report = None
     if not args.snapshot_only:
         json_path, _ = snapshot_paths(expected_date)
@@ -1031,54 +1072,15 @@ def main() -> None:
                     "usingExistingSnapshot": True,
                     "mode": "highLowOnly" if args.high_low_only else "delivery",
                 }, ensure_ascii=False), flush=True)
-            else:
-                last_reason = (
-                    "existing_snapshot_fast_build_requires_full_refresh"
-                    if existing_ready and existing_is_fast
-                    else existing_reason
-                )
 
     if report is None:
-        for index in range(attempts):
-            source_ready, last_reason = taifex_source_is_ready(expected_date)
-            if not source_ready:
-                ready = False
-            else:
-                try:
-                    build_started = time.monotonic()
-                    report, _ = cached_report(
-                        expected_date,
-                        report_url,
-                        force_refresh=True,
-                        fast_build=args.snapshot_only,
-                    )
-                    print(json.dumps({
-                        "date": report["meta"]["date"],
-                        "reportBuildSeconds": round(time.monotonic() - build_started, 2),
-                    }, ensure_ascii=False), flush=True)
-                    # Only block send when core tables are missing. E/G delays happen after 15:00.
-                    ready, last_reason = report_is_ready(report, mode="minimal", expected_date=expected_date)
-                except Exception as exc:  # noqa: BLE001
-                    ready = False
-                    last_reason = f"完整報告建立失敗：{type(exc).__name__}: {exc}"
-            actual_date = str((report or {}).get("meta", {}).get("date", ""))
-            if ready and not requested_date and actual_date != expected_date:
-                ready = False
-                last_reason = f"{expected_date} 尚未發布，最新可用資料仍為 {actual_date or '缺資料'}"
-            if ready:
-                break
-            if index < attempts - 1:
-                print(json.dumps({
-                    "waiting": True,
-                    "attempt": index + 1,
-                    "attempts": attempts,
-                    "expectedDate": expected_date,
-                    "reason": last_reason,
-                    "retryDelaySeconds": args.retry_delay,
-                }, ensure_ascii=False), flush=True)
-                time.sleep(args.retry_delay)
-    if report is None:
-        raise RuntimeError(f"無法建立報表：{last_reason}")
+        report = build_ready_report(expected_date, report_url, fast=args.snapshot_only, attempts=attempts,
+                                    retry_delay=args.retry_delay, defer_unready=args.defer_unready_source)
+        if report is None:
+            if args.defer_unready_source and os.environ.get("GITHUB_OUTPUT"):
+                with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                    print("ready=false", file=output)
+            return
     # A delayed full refresh must not replace an already reconciled evening revision.
     from wantgoo_reconcile import apply_saved_reference
     report = apply_saved_reference(report)
@@ -1094,6 +1096,9 @@ def main() -> None:
         early_publish_result = publish_snapshot(report["meta"]["date"])
 
     if args.snapshot_only:
+        if args.defer_unready_source and os.environ.get("GITHUB_OUTPUT"):
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+                print("ready=true", file=output)
         print(json.dumps({
             "date": report["meta"]["date"],
             "snapshotOnly": True,
