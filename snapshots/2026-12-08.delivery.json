@@ -4,7 +4,14 @@
     "cards": 4537,
     "summary": 4538
   },
-  "highLowTelegram": false,
+  "highLowTelegram": true,
+  "highLowTelegramItemCount": 3,
+  "highLowTelegramMessageIds": [
+    4536,
+    4537,
+    4538
+  ],
+  "highLowTelegramDeliveredAt": "2026-12-08T15:14:46+08:00",
   "date": "2026/12/08",
-  "updatedAt": "2026-12-08T15:14:44+08:00"
+  "updatedAt": "2026-12-08T15:14:46+08:00"
 }
