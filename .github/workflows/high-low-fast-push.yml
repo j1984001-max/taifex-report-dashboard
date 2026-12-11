@@ -35,6 +35,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    outputs:
+      send_started_at: ${{ steps.send.outputs.started_at }}
+      report_date: ${{ steps.delivery.outputs.date }}
 
     steps:
       - name: Checkout
@@ -161,6 +164,7 @@ jobs:
           python3 -m playwright install --with-deps chromium
 
       - name: Send high-low screenshots
+        id: send
         if: steps.delivery.outputs.done != 'true' && steps.source.outputs.ready == 'true'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -174,6 +178,7 @@ jobs:
           REQUEST_MAX_RETRIES: "0"
         run: |
           set -o pipefail
+          echo "started_at=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
           python3 send_daily_push.py --date "${{ steps.delivery.outputs.date }}" --high-low-only --max-retries 0 --retry-delay 20 2>&1 | tee high-low-push-result.json
 
       - name: Verify high-low delivery
@@ -323,3 +328,18 @@ jobs:
           with urllib.request.urlopen(req, timeout=30) as resp:
               resp.read()
           PY
+
+  arm-next-release:
+    needs: high-low-fast-push
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.high-low-fast-push.outputs.send_started_at != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the next-release receipt check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_DATE: ${{ needs.high-low-fast-push.outputs.report_date }}
+          STARTED_AT: ${{ needs.high-low-fast-push.outputs.send_started_at }}
+        run: gh workflow run high-low-prearm.yml -R "$GITHUB_REPOSITORY" --ref main -f report_date="$REPORT_DATE" -f send_started_at="$STARTED_AT"

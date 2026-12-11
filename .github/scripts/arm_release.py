@@ -38,12 +38,21 @@ def release_plan(now, delivery, upstream=None):
             "minutes": hours * 60}
 
 
+def dispatch_plan(now, delivery, inputs):
+    day, start = inputs.get("report_date"), inputs.get("send_started_at")
+    if not day and not start:
+        return release_plan(now, delivery)  # Manual bootstrap from today's receipt.
+    if day != now.astimezone(TAIPEI).strftime("%Y/%m/%d") or not start:
+        return None
+    return release_plan(now, delivery, {"run_started_at": start, "updated_at": now.isoformat()})
+
+
 def main():
     now = datetime.now(TAIPEI)
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     path = Path("snapshots") / f"{now:%Y-%m-%d}.delivery.json"
-    plan = release_plan(now, json.loads(path.read_text()) if path.exists() else {},
-                        event.get("workflow_run"))
+    plan = dispatch_plan(now, json.loads(path.read_text()) if path.exists() else {},
+                         event.get("inputs") or {})
     if not plan:
         print("No new same-day delivery to arm from.")
         return

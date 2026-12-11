@@ -12,6 +12,24 @@ class ScreenshotWorkflowTest(unittest.TestCase):
         self.assertNotIn("conclusion", jobs["plan"]["if"])
         self.assertIn("needs.plan.outputs.date", jobs["standby"]["if"])
 
+    def test_fast_sender_explicitly_arms_only_after_attempting_delivery(self):
+        def load(name):
+            return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+
+        fast = load("high-low-fast-push.yml")["jobs"]
+        handoff = fast["arm-next-release"]
+        self.assertEqual(handoff["needs"], "high-low-fast-push")
+        self.assertIn("send_started_at != ''", handoff["if"])
+        self.assertEqual(handoff["permissions"], {"actions": "write"})
+        self.assertIn("steps.send.outputs.started_at", fast["high-low-fast-push"]["outputs"]["send_started_at"])
+        send = next(s for s in fast["high-low-fast-push"]["steps"] if s.get("id") == "send")
+        self.assertIn("started_at=", send["run"])
+        backup = load("high-low-prearm.yml")
+        triggers = backup.get("on", backup.get(True))
+        self.assertEqual(set(triggers), {"workflow_dispatch"})
+        for key in triggers["workflow_dispatch"]["inputs"]:
+            self.assertIn(f"-f {key}=", handoff["steps"][0]["run"])
+
     def test_browser_jobs_use_the_supported_pinned_runner(self):
         browser_jobs = []
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):

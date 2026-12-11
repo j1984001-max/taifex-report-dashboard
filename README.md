@@ -138,8 +138,9 @@ Render 特性：
 此專案也可部署到 Railway、Fly.io、Cloud Run 等支援 Docker 的平台。
 ### Next-release backup
 
-After a verified same-day fast push, `TAIFEX Next Release Backup` arms the
-next trading date using a GitHub environment wait timer. Waiting does not use
+The fast sender directly dispatches `TAIFEX Next Release Backup` after a send
+attempt; it does not rely on a nested workflow completion event. Only a dated
+receipt from that send window arms the next trading date's environment timer. Waiting does not use
 a runner. The job wakes before the release, checks official source readiness
 and Telegram receipts, then dispatches the existing dated fast push if missing.
 Cloudflare and ordinary standby schedules remain independent. An ordinary

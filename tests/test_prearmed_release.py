@@ -20,6 +20,18 @@ def receipt(now):
 
 
 class PrearmTests(unittest.TestCase):
+    def test_direct_handoff_needs_its_own_same_day_receipt(self):
+        now = moment(11, 19, 30, month=12)
+        sent = now - timedelta(minutes=1)
+        state = receipt(sent)
+        inputs = {"report_date": state["date"], "send_started_at": (sent - timedelta(seconds=2)).isoformat()}
+        self.assertEqual(arm.dispatch_plan(now, state, inputs)["date"], "2026/12/14")
+        self.assertEqual(arm.dispatch_plan(now, state, {})["date"], "2026/12/14")
+        for overrides in [{"report_date": "2026/12/10"}, {"send_started_at": now.isoformat()},
+                          {"send_started_at": ""}, {"report_date": ""}]:
+            self.assertIsNone(arm.dispatch_plan(now, state, dict(inputs, **overrides)))
+        self.assertIsNone(arm.dispatch_plan(now, {}, inputs))
+
     def test_target_is_next_session_and_runner_wakes_before_release(self):
         for day, target_day in [(26, 27), (27, 30)]:
             for hour in range(15, 24):

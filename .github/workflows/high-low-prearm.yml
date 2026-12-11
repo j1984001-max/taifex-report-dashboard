@@ -1,11 +1,16 @@
 name: TAIFEX Next Release Backup
 
 on:
-  workflow_run:
-    workflows: ["TAIFEX High-Low Fast Push"]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      report_date:
+        description: "Trading date of the sending run (leave both inputs blank for manual bootstrap)."
+        type: string
+        required: false
+      send_started_at:
+        description: "UTC start of the screenshot send step."
+        type: string
+        required: false
 
 permissions:
   contents: read
