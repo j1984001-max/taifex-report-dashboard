@@ -1,4 +1,6 @@
+import contextlib
 import io
+import json
 import tempfile
 import unittest
 from datetime import datetime
@@ -13,6 +15,80 @@ DATE, PRIOR = "2026/12/07", "2026/12/04"
 
 
 class FastReleaseFetchTest(unittest.TestCase):
+    def test_fast_history_reuses_only_prior_matching_contract_and_recomputes_deltas(self):
+        day = "2026/12/10"
+        report = server.load_snapshot(day, server.PUBLIC_BASE_URL)[0]
+
+        @server.isolated_report_fetches
+        def read(date, *, fast_build, contract="202612"):
+            return [server.historical_trader_positions(day, contract, options=options)
+                    for options in (False, True)]
+
+        with mock.patch.object(server, "load_snapshot", return_value=(report, None)) as load:
+            self.assertEqual(read(day, fast_build=True), [None, None])
+            self.assertEqual(read("2026/12/11", fast_build=False), [None, None])
+            load.assert_not_called()
+            self.assertEqual(read("2026/12/11", fast_build=True, contract="202701"), [None, None])
+            futures, options = read("2026/12/11", fast_build=True)
+            self.assertEqual([len(futures), len(options)], [2, 4])
+            for row in futures + options:
+                self.assertNotIn("longTop5SpecificDay", row)
+                self.assertNotIn("longTop5SpecificCycle", row)
+            report["tables"]["C"]["historyRows"][0]["longTop5SpecificQty"] += 1
+            report["tables"]["D"]["specificRows"][0].pop("shortTop10SpecificQty")
+            self.assertEqual(read("2026/12/11", fast_build=True), [None, None])
+
+    def test_historical_price_and_pcr_reject_inconsistent_or_fallback_data(self):
+        day = "2026/12/10"
+        report = server.load_snapshot(day, server.PUBLIC_BASE_URL)[0]
+
+        @server.isolated_report_fetches
+        def read(date, *, fast_build):
+            return server.fetch_tx_history_point(day), server.historical_calculated_ratio(day)
+
+        with mock.patch.object(server, "load_snapshot", return_value=(report, None)), \
+             mock.patch.object(server, "fetch_tx_reference_for_date", return_value="refetched") as source:
+            point, ratio = read("2026/12/11", fast_build=True)
+            self.assertEqual(point["settlement"], report["tables"]["E"]["txSettlement"])
+            self.assertEqual(ratio["date"], day)
+            source.assert_not_called()
+            report["meta"]["fallbackReason"] = "unpublished"
+            self.assertEqual(read("2026/12/11", fast_build=True), ("refetched", None))
+            report["meta"].pop("fallbackReason")
+            report["tables"]["E"]["txSettlement"] += 1
+            report["tables"]["G"]["rows"][0]["oiRatio"] += 1
+            self.assertEqual(read("2026/12/11", fast_build=True), ("refetched", None))
+
+    def test_ratio_uses_dated_pages_and_skips_weekend_and_stale_returns(self):
+        with mock.patch.object(server, "request_html", return_value="2026/12/03") as get, \
+             mock.patch.object(server, "extract_txo_pcr_from_market_html", return_value={"callVolume": 2, "callOi": 5}):
+            rows, method = server.fetch_pc_ratio_fallback(DATE, 2, market_pages={DATE: DATE})
+        self.assertEqual(method, "calculated")
+        self.assertEqual([row["date"] for row in rows], [DATE, "2026/12/03"])
+        self.assertEqual([c.args[2]["queryDate"] for c in get.call_args_list], [PRIOR, "2026/12/03"])
+
+    def test_timeout_diagnostics_and_bounded_retry_only_for_large_market_page(self):
+        for endpoint, retry_timeout in [("optDailyMarketExcel", 30), ("callsAndPutsDate", 15)]:
+            with server.fast_fetch_attempt(DATE, {}), mock.patch.object(server, "REQUEST_TIMEOUT_SECONDS", 15), \
+                 mock.patch.object(server, "_throttle_request"), mock.patch.object(server.time, "sleep"), \
+                 mock.patch("server.urllib.request.urlopen", side_effect=[TimeoutError(), io.BytesIO(DATE.encode())]) as get, \
+                 contextlib.redirect_stdout(io.StringIO()) as log:
+                server.request_html(server.TAIFEX, "/cht/3/" + endpoint, {"queryDate": DATE})
+                self.assertEqual([c.kwargs["timeout"] for c in get.call_args_list], [15, retry_timeout])
+                failure = json.loads(log.getvalue())
+                self.assertEqual(failure["queryDate"], DATE)
+                self.assertEqual(failure["path"], "/cht/3/" + endpoint)
+
+    def test_resume_requires_same_day_receipt_and_valid_weekly_snapshot(self):
+        state = {"date": DATE, "highLowTelegramItems": {"cards": 11}}
+        with mock.patch.object(push, "load_delivery_state", return_value=state):
+            self.assertEqual(push.resume_fast_report(DATE)["meta"]["date"], DATE)
+            self.assertIsNone(push.resume_fast_report(PRIOR))
+            with mock.patch.object(push, "weekly_view_is_ready", return_value=(False, "stale")):
+                self.assertIsNone(push.resume_fast_report(DATE))
+            state["highLowTelegramItems"]["cards"] = True
+            self.assertIsNone(push.resume_fast_report(DATE))
+
     def test_same_attempt_reuses_only_matching_dated_html(self):
         data = {"queryDate": DATE, "commodityId": "TXO"}
         bodies = [b"old page", b"2026/12/07 ready", b"2026/12/07 other", b"2026/12/07 revised"]
@@ -87,6 +163,7 @@ class FastReleaseFetchTest(unittest.TestCase):
                 output = Path(tmp) / "outputs"
                 output.touch()
                 with mock.patch("sys.argv", ["send", "--date", DATE, "--snapshot-only", "--defer-unready-source"]), \
+                     mock.patch.object(push, "load_delivery_state", return_value={}), \
                      mock.patch.dict(push.os.environ, {"GITHUB_OUTPUT": str(output)}), \
                      mock.patch.object(push, "build_ready_report", return_value=report), \
                      mock.patch("wantgoo_reconcile.apply_saved_reference", side_effect=lambda r: r), \

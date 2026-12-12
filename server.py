@@ -25,6 +25,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+from taifex_calendar import is_business_day
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -65,21 +66,6 @@ TARGET_OPTION_PRODUCT = "臺指選擇權"
 TARGET_LARGE_TRADER = "臺股期貨(TX+MTX/4+TMF/20)"
 US_EASTERN = ZoneInfo("America/New_York")
 TW_TZ = ZoneInfo("Asia/Taipei")
-TAIWAN_MARKET_HOLIDAYS = {
-    "2026/01/01",
-    "2026/02/16",
-    "2026/02/17",
-    "2026/02/18",
-    "2026/02/19",
-    "2026/02/20",
-    "2026/02/27",
-    "2026/04/03",
-    "2026/04/06",
-    "2026/05/01",
-    "2026/06/19",
-    "2026/09/25",
-    "2026/10/09",
-}
 MONTH_NAMES = {
     "January": 1,
     "February": 2,
@@ -305,10 +291,6 @@ def normalize_text(value: str) -> str:
     return " ".join(value.replace("\xa0", " ").split())
 
 
-def is_business_day(value: datetime) -> bool:
-    return value.weekday() < 5 and value.strftime("%Y/%m/%d") not in TAIWAN_MARKET_HOLIDAYS
-
-
 def latest_business_day(today: datetime | None = None) -> str:
     current = today or datetime.now(TW_TZ)
     if current.tzinfo is not None:
@@ -522,7 +504,7 @@ def load_previous_important_dates(report_date: str) -> dict[str, Any] | None:
     return None
 
 
-def load_historical_table_rows(report_date: str, table_key: str) -> list[dict[str, Any]] | None:
+def historical_report(report_date: str) -> dict[str, Any] | None:
     build_date = REPORT_BUILD_DATE_CONTEXT.get()
     if not REPORT_FAST_BUILD_CONTEXT.get() or not build_date or report_date >= build_date:
         return None
@@ -530,9 +512,22 @@ def load_historical_table_rows(report_date: str, table_key: str) -> list[dict[st
     if not loaded:
         return None
     report, _ = loaded
-    table = (report.get("tables") or {}).get(table_key) or {}
+    meta = report.get("meta") or {}
+    if meta.get("date") != report_date or meta.get("fallbackReason"):
+        return None
+    return report
+
+
+def historical_table(report_date: str, table_key: str) -> dict[str, Any]:
+    report = historical_report(report_date) or {}
+    table = (report.get("tables") or {}).get(table_key)
+    return table if isinstance(table, dict) and table.get("date") == report_date else {}
+
+
+def load_historical_table_rows(report_date: str, table_key: str) -> list[dict[str, Any]] | None:
+    table = historical_table(report_date, table_key)
     rows = table.get("rows") or []
-    if report.get("meta", {}).get("date") != report_date or table.get("date") != report_date or not rows:
+    if not rows:
         return None
     for row in rows:
         if not isinstance(row, dict) or any(
@@ -550,6 +545,51 @@ def load_historical_table_rows(report_date: str, table_key: str) -> list[dict[st
         if not all((institution, side) in identities for institution in ("外資", "投信", "自營商") for side in ("call", "put")):
             return None
     return rows
+
+
+def historical_trader_positions(report_date: str, monthly_code: str, *, options: bool) -> list[dict] | None:
+    """Use quantities only, never the snapshot's precomputed daily or cycle changes."""
+    table = historical_table(report_date, "D" if options else "C")
+    rows = table.get("specificRows" if options else "rows")
+    if not isinstance(rows, list) or len(rows) != (4 if options else 2):
+        return None
+    if options and table.get("monthlyContract") != monthly_code:
+        return None
+    history = table.get("largeTraderOptionHistoryRows" if options else "historyRows")
+    if not isinstance(history, list):
+        return None
+    expiry = {"weekly": "週契約", "monthly": f"{monthly_code[:4]} {monthly_code[4:]}"}
+    expected = {(kind, side) for kind in expiry for side in (("call", "put") if options else (None,))}
+    positions = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        kind, side = row.get("contractType"), row.get("optionSide")
+        if (kind, side) not in expected or row.get("expiry") != expiry[kind]:
+            return None
+        expected.remove((kind, side))
+        # C history only carries the monthly leg; D carries both maturities.
+        matches = [item for item in history if isinstance(item, dict) and item.get("date") == report_date
+                   and item.get("contractLabel") == row.get("contractLabel") and item.get("optionSide") == side]
+        if (options or kind == "monthly") and len(matches) != 1:
+            return None
+        detail = matches[0] if matches else row
+        if options and (detail.get("contractType") != kind or detail.get("marketOi") != row.get("marketOi")):
+            return None
+        position = {key: row[key] for key in ("contractType", "contractLabel", "expiry", "marketOi",
+                                               "optionSide", "optionLabel") if key in row}
+        if type(row.get("marketOi")) is not int or row["marketOi"] < 0:
+            return None
+        for prefix in ("longTop5", "longTop10", "shortTop5", "shortTop10"):
+            qty, specific = detail.get(prefix + "Qty"), row.get(prefix + "SpecificQty")
+            if (type(qty) is not int or type(specific) is not int or not 0 <= specific <= qty
+                    or detail.get(prefix + "SpecificQty") != specific
+                    or (not options and row.get(prefix + "Qty") != qty)):
+                return None
+            position[prefix + "Qty"] = qty
+            position[prefix + "SpecificQty"] = specific
+        positions.append(position)
+    return positions
 
 
 def merge_high_low_summary_rows(
@@ -807,45 +847,41 @@ def request_html(base: str, path: str, data: dict[str, str] | None = None) -> st
         if key in scope.pages:
             scope.page_hits += 1
             return scope.pages[key]
-    payload = urllib.parse.urlencode(data).encode() if data else None
-    request = urllib.request.Request(f"{base}{path}", headers=HEADERS)
-    for attempt in range(REQUEST_MAX_RETRIES + 1):
-        try:
-            _throttle_request()
-            with _HardTimeout(REQUEST_TIMEOUT_SECONDS):
-                with urllib.request.urlopen(request, data=payload, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                    html = response.read().decode("utf-8", "ignore")
-                    if key is not None and scope.date in html:
-                        scope.pages[key] = html
-                    return html
-        except urllib.error.HTTPError as exc:
-            if exc.code != 429 or attempt >= REQUEST_MAX_RETRIES:
-                raise
-            time.sleep(_retry_delay(attempt, exc))
-        except (TimeoutError, urllib.error.URLError):
-            if attempt >= REQUEST_MAX_RETRIES:
-                raise
-            time.sleep(_retry_delay(attempt))
-    raise RuntimeError("request_html retry loop exhausted")
+    html = request_bytes(base, path, data).decode("utf-8", "ignore")
+    if key is not None and scope.date in html:
+        scope.pages[key] = html
+    return html
 
 
 def request_bytes(base: str, path: str, data: dict[str, str] | None = None) -> bytes:
     payload = urllib.parse.urlencode(data).encode() if data else None
     request = urllib.request.Request(f"{base}{path}", headers=HEADERS)
+    fast = FAST_FETCH_ATTEMPT.get() is not None or REPORT_FAST_BUILD_CONTEXT.get()
+    timeout = REQUEST_TIMEOUT_SECONDS
     for attempt in range(REQUEST_MAX_RETRIES + 1):
+        _throttle_request()
+        start = time.monotonic()
         try:
-            _throttle_request()
-            with _HardTimeout(REQUEST_TIMEOUT_SECONDS):
-                with urllib.request.urlopen(request, data=payload, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with _HardTimeout(timeout):
+                with urllib.request.urlopen(request, data=payload, timeout=timeout) as response:
                     return response.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code != 429 or attempt >= REQUEST_MAX_RETRIES:
+        except (TimeoutError, ConnectionError, urllib.error.URLError) as exc:
+            status = getattr(exc, "code", None)
+            retry = attempt < REQUEST_MAX_RETRIES and status in (None, 429, 502, 503, 504)
+            if fast:
+                params = data or {}
+                print(json.dumps({
+                    "sourceError": type(exc).__name__, "path": path, "status": status,
+                    "queryDate": params.get("queryDate") or params.get("queryEndDate") or params.get("date"),
+                    "attempt": attempt + 1, "elapsedSeconds": round(time.monotonic() - start, 2),
+                    "retry": retry,
+                }), flush=True)
+            if not retry:
                 raise
-            time.sleep(_retry_delay(attempt, exc))
-        except (TimeoutError, urllib.error.URLError):
-            if attempt >= REQUEST_MAX_RETRIES:
-                raise
-            time.sleep(_retry_delay(attempt))
+            if fast and isinstance(exc, TimeoutError) and path == "/cht/3/optDailyMarketExcel":
+                # This is the largest response. Give just this page a longer second read.
+                timeout = max(timeout, min(30, timeout * 2))
+            time.sleep(_retry_delay(attempt, exc if status else None))
     raise RuntimeError("request_bytes retry loop exhausted")
 
 
@@ -2145,9 +2181,27 @@ def sum_foreign_futures_cycle_changes(
     }
 
 
+@cache_report_fetch
+def fetch_tx_history_point(report_date: str) -> dict[str, Any] | None:
+    report = historical_report(report_date)
+    if report:
+        try:
+            point = report["changeOverview"]["recentRangeRows"][0]
+            settlement = report["meta"]["txSettlementHistory"][report_date]["settlement"]
+            contract, low, high = point["contract"], point["futuresLow"], point["futuresHigh"]
+            table = report["tables"]["E"]
+            if (point["date"] == table["date"] == report_date and re.fullmatch(r"\d{6}", contract)
+                    and table["monthlyContract"] == contract and table["txSettlement"] == settlement
+                    and all(type(n) is int and n > 0 for n in (settlement, low, high)) and low <= high):
+                return {"contract": contract, "high": high, "low": low, "settlement": settlement}
+        except (KeyError, IndexError, TypeError):
+            pass
+    return fetch_tx_reference_for_date(report_date)
+
+
 def build_tx_settlement_history(end_date: str, *, count: int = 5) -> dict[str, dict[str, Any]]:
     """Return {date: {settlement, change, changePct}} using TX near-month settlement."""
-    series = fetch_business_day_series(end_date, count=count, fetch_fn=fetch_tx_reference_for_date)
+    series = fetch_business_day_series(end_date, count=count, fetch_fn=fetch_tx_history_point)
     result: dict[str, dict[str, Any]] = {}
     for idx, item in enumerate(series):
         date_text = item["date"]
@@ -2184,7 +2238,7 @@ def format_market_price(value: float | int | None) -> str:
 
 
 def build_recent_futures_spot_range_rows(end_date: str, *, count: int = 5) -> list[dict[str, Any]]:
-    futures_series = fetch_business_day_series(end_date, count=count, fetch_fn=fetch_tx_reference_for_date)
+    futures_series = fetch_business_day_series(end_date, count=count, fetch_fn=fetch_tx_history_point)
     spot_series = fetch_business_day_series(end_date, count=count, fetch_fn=fetch_taiex_high_low_for_date)
     spot_map = {item["date"]: item["value"] for item in spot_series}
     rows: list[dict[str, Any]] = []
@@ -3464,6 +3518,9 @@ def parse_large_trader_option_rows(table: list[list[str]], monthly_code: str) ->
 
 @cache_report_fetch
 def fetch_large_trader_option_for_date(report_date: str, monthly_code: str) -> list[dict[str, Any]] | None:
+    historical = historical_trader_positions(report_date, monthly_code, options=True)
+    if historical:
+        return historical
     try:
         html = request_html(
             TAIFEX,
@@ -3479,6 +3536,9 @@ def fetch_large_trader_option_for_date(report_date: str, monthly_code: str) -> l
 
 @cache_report_fetch
 def fetch_large_trader_for_date(report_date: str, monthly_code: str) -> list[dict[str, Any]] | None:
+    historical = historical_trader_positions(report_date, monthly_code, options=False)
+    if historical:
+        return historical
     try:
         rows = request_csv_rows(
             TAIFEX,
@@ -3906,13 +3966,42 @@ def extract_txo_pcr_from_market_html(html: str) -> dict[str, Any]:
     }
 
 
-def fetch_pc_ratio_fallback(end_date: str, count: int = 5) -> tuple[list[dict[str, Any]], str]:
+def historical_calculated_ratio(report_date: str) -> dict | None:
+    table = historical_table(report_date, "G")
+    if table.get("method") != "calculated":
+        return None
+    try:
+        row = table["rows"][0]
+        if row["date"] != report_date:
+            return None
+        for kind, ratio in (("Volume", "volumeRatio"), ("Oi", "oiRatio")):
+            put, call = row["put" + kind], row["call" + kind]
+            if (type(put) is not int or type(call) is not int or put < 0 or call <= 0
+                    or row[ratio] != put / call * 100):
+                return None
+        return row
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
+def fetch_pc_ratio_fallback(end_date: str, count: int = 5, *, market_pages=None) -> tuple[list[dict[str, Any]], str]:
     rows: list[dict[str, Any]] = []
     current = datetime.strptime(end_date, "%Y/%m/%d")
-    checked = 0
-    while len(rows) < count and checked < 14:
+    for _ in range(14):
+        if len(rows) >= count:
+            break
+        trading_day = is_business_day(current)
         date_text = current.strftime("%Y/%m/%d")
-        html = request_html(
+        current -= timedelta(days=1)
+        if not trading_day:
+            continue
+        html = (market_pages or {}).get(date_text)
+        if not html:
+            existing = historical_calculated_ratio(date_text)
+            if existing:
+                rows.append(existing)
+                continue
+        html = html or request_html(
             TAIFEX,
             "/cht/3/optDailyMarketExcel",
             {
@@ -3925,13 +4014,13 @@ def fetch_pc_ratio_fallback(end_date: str, count: int = 5) -> tuple[list[dict[st
         )
         try:
             page_date = extract_page_date(html)
+            if page_date != date_text:
+                continue
             values = extract_txo_pcr_from_market_html(html)
             if values["callVolume"] > 0 and values["callOi"] > 0:
                 rows.append({"date": page_date, **values})
         except Exception:
             pass
-        current -= timedelta(days=1)
-        checked += 1
     return rows, "calculated"
 
 
@@ -5003,10 +5092,20 @@ def build_report(
         tx_reference,
     )
     oi_change_detail = build_oi_change_detail(support_pressure)
-    pc_ratio = fetch_pc_ratio(base_date)
+    try:
+        pc_ratio = fetch_pc_ratio(base_date)
+    except (TimeoutError, ConnectionError, urllib.error.URLError):
+        if not fast_build:
+            raise
+        pc_ratio = []
     pc_ratio_method = "official"
-    if not pc_ratio:
-        pc_ratio, pc_ratio_method = fetch_pc_ratio_fallback(base_date)
+    if not pc_ratio or (fast_build and pc_ratio[0]["date"] != base_date):
+        pc_ratio, pc_ratio_method = fetch_pc_ratio_fallback(
+            base_date, market_pages={base_date: current_option_market_html,
+                                     previous_option_market_date: previous_option_market_html},
+        )
+        if fast_build and (not pc_ratio or pc_ratio[0]["date"] != base_date):
+            raise ValueError(f"PCR 缺少當日資料 {base_date}")
     important_dates = load_previous_important_dates(base_date) if fast_build else None
     if important_dates is None:
         important_dates = build_important_dates(base_date)

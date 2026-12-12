@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   high-low-fast-push:
+    if: github.ref == 'refs/heads/main'
     # Keep the runner compatible with the pinned Playwright browser dependencies.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -43,6 +44,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # A queued retry must see receipts published since the triggering SHA.
+          ref: main
           fetch-depth: 0
 
       - name: Check whether today's high-low screenshots were already delivered
@@ -54,47 +57,25 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import urllib.error
-          import urllib.request
-          from datetime import datetime, timedelta
+          from datetime import datetime
           from pathlib import Path
           from zoneinfo import ZoneInfo
+          from taifex_calendar import is_business_day
 
-          holidays = {
-              "2026/01/01", "2026/02/16", "2026/02/17", "2026/02/18", "2026/02/19",
-              "2026/02/20", "2026/02/27", "2026/04/03", "2026/04/06", "2026/05/01",
-              "2026/06/19", "2026/09/25", "2026/10/09",
-          }
-
-          requested = os.environ.get("TARGET_REPORT_DATE", "").strip()
-          current = datetime.now(ZoneInfo("Asia/Taipei"))
-          while current.weekday() >= 5 or current.strftime("%Y/%m/%d") in holidays:
-              current -= timedelta(days=1)
-          expected = requested or current.strftime("%Y/%m/%d")
-          wall_clock = datetime.now(ZoneInfo("Asia/Taipei"))
-          if os.environ.get("AUTOMATIC") == "true" and (
-              current.date() != wall_clock.date() or not 15 <= wall_clock.hour < 19
-              or expected != wall_clock.strftime("%Y/%m/%d")
-          ):
+          now = datetime.now(ZoneInfo("Asia/Taipei"))
+          today = now.strftime("%Y/%m/%d")
+          expected = os.environ.get("TARGET_REPORT_DATE", "").strip() or today
+          if datetime.strptime(expected, "%Y/%m/%d").strftime("%Y/%m/%d") != expected:
+              raise SystemExit("Invalid report date")
+          if ((os.environ.get("AUTOMATIC") == "true" and (not 15 <= now.hour < 19 or expected != today))
+                  or not is_business_day(datetime.strptime(expected, "%Y/%m/%d"))):
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                   output.write(f"done=true\ndate={expected}\n")
               print(json.dumps({"skipped": True, "reason": "outside_same_day_delivery_window", "date": expected}))
               raise SystemExit(0)
           slug = expected.replace("/", "-")
-          delivery = None
-
           local_path = Path("snapshots") / f"{slug}.delivery.json"
-          if local_path.exists():
-              delivery = json.loads(local_path.read_text(encoding="utf-8"))
-          else:
-              url = f"https://raw.githubusercontent.com/{os.environ['GITHUB_REPOSITORY']}/main/snapshots/{slug}.delivery.json"
-              request = urllib.request.Request(url, headers={"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"})
-              try:
-                  with urllib.request.urlopen(request, timeout=15) as response:
-                      delivery = json.loads(response.read().decode("utf-8", "ignore"))
-              except urllib.error.HTTPError as exc:
-                  if exc.code != 404:
-                      raise
+          delivery = json.loads(local_path.read_text(encoding="utf-8")) if local_path.exists() else None
 
           message_ids = delivery.get("highLowTelegramMessageIds") if delivery else None
           done = bool(
@@ -254,8 +235,9 @@ jobs:
           if-no-files-found: warn
 
       - name: Alert Telegram on failure
-        if: failure()
+        if: failure() && steps.delivery.outputs.done == 'false'
         env:
+          TARGET_REPORT_DATE: ${{ steps.delivery.outputs.date }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -266,20 +248,13 @@ jobs:
           import sys
           import urllib.parse
           import urllib.request
-          from datetime import datetime, time, timedelta
+          from datetime import datetime, time
           from zoneinfo import ZoneInfo
 
-          holidays = {
-              "2026/01/01", "2026/02/16", "2026/02/17", "2026/02/18", "2026/02/19",
-              "2026/02/20", "2026/02/27", "2026/04/03", "2026/04/06", "2026/05/01",
-              "2026/06/19", "2026/09/25", "2026/10/09",
-          }
-
           current = datetime.now(ZoneInfo("Asia/Taipei"))
-          trading_day = current
-          while trading_day.weekday() >= 5 or trading_day.strftime("%Y/%m/%d") in holidays:
-              trading_day -= timedelta(days=1)
-          expected = trading_day.strftime("%Y/%m/%d")
+          expected = os.environ["TARGET_REPORT_DATE"]
+          if expected != current.strftime("%Y/%m/%d"):
+              sys.exit(0)
           slug = expected.replace("/", "-")
 
           def fetch_json(url: str) -> dict | None:

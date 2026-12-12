@@ -12,6 +12,9 @@ from datetime import datetime, time as datetime_time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from taifex_calendar import is_business_day
+
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "j1984001-max/taifex-report-dashboard")
 WORKFLOW_ID = "high-low-fast-push.yml"
@@ -22,16 +25,6 @@ PUBLIC_DASHBOARD_URL = os.environ.get(
 TAIPEI = ZoneInfo("Asia/Taipei")
 ACTIVE_RUN_STATES = {"queued", "in_progress", "waiting", "requested", "pending"}
 MIN_HIGH_LOW_TELEGRAM_ITEMS = 3
-HOLIDAYS = {
-    "2026/01/01", "2026/02/16", "2026/02/17", "2026/02/18", "2026/02/19",
-    "2026/02/20", "2026/02/27", "2026/04/03", "2026/04/06", "2026/05/01",
-    "2026/06/19", "2026/09/25", "2026/09/28", "2026/10/09", "2026/10/26", "2026/12/25",
-    # TAIFEX 2027 market calendar (1150003597), including settlement-only weekdays.
-    "2027/01/01", "2027/02/02", "2027/02/03", "2027/02/04", "2027/02/05",
-    "2027/02/08", "2027/02/09", "2027/02/10", "2027/03/01", "2027/04/05",
-    "2027/04/06", "2027/04/30", "2027/06/09", "2027/09/15", "2027/09/28",
-    "2027/10/11", "2027/10/25", "2027/12/24",
-}
 LAST_DASHBOARD_WARM_AT: datetime | None = None
 
 
@@ -53,10 +46,6 @@ def request_json(url: str, *, token: str = "", data: dict[str, object] | None = 
     with urllib.request.urlopen(request, timeout=30) as response:
         body = response.read()
     return json.loads(body.decode("utf-8")) if body else {}
-
-
-def is_business_day(now: datetime) -> bool:
-    return now.weekday() < 5 and now.strftime("%Y/%m/%d") not in HOLIDAYS
 
 
 def prearmed_window(now: datetime, target_date: str) -> bool:
@@ -141,6 +130,18 @@ def dispatch_fast_push(token: str, report_date: str, reason: str) -> None:
     print(json.dumps({"dispatched": report_date, "reason": reason}, ensure_ascii=False), flush=True)
 
 
+def check_missing_delivery(token: str, now: datetime) -> str:
+    if not is_business_day(now) or not 15 <= now.hour < 19:
+        return "Outside same-day delivery window."
+    day = now.strftime("%Y/%m/%d")
+    if delivery_is_complete(day):
+        return f"Already delivered: {day}"
+    if fast_push_is_running(token):
+        return f"Already running: {day}"
+    dispatch_fast_push(token, day, "high-low-watchdog")
+    return f"Dispatched: {day}"
+
+
 def maybe_warm_public_dashboard(report_date: str) -> None:
     global LAST_DASHBOARD_WARM_AT
     now = datetime.now(TAIPEI)
@@ -189,7 +190,9 @@ def sleep_until(target: datetime, report_date: str) -> None:
         if now >= target:
             return
         maybe_warm_public_dashboard(report_date)
-        remaining = max(1, int((target - now).total_seconds()))
+        remaining = (target - datetime.now(TAIPEI)).total_seconds()
+        if remaining <= 0:
+            return
         print(
             json.dumps(
                 {
@@ -204,8 +207,6 @@ def sleep_until(target: datetime, report_date: str) -> None:
 
 
 def source_is_ready(report_date: str) -> tuple[bool, str]:
-    repo_root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(repo_root))
     from send_daily_push import taifex_source_is_ready
 
     return taifex_source_is_ready(report_date)
@@ -228,7 +229,18 @@ def run_release_watch(token: str, report_date: str, now: datetime) -> None:
                 print(json.dumps({"delivered": report_date, "observedAt": now.isoformat()}), flush=True)
                 return
             if fast_push_is_running(token):
-                time.sleep(30)
+                time.sleep(15)
+                continue
+            # The sender has its own date and readiness gates. Start it at
+            # release without running the same four official reads twice.
+            if last_dispatch is None:
+                if datetime.now(TAIPEI) < deadline:
+                    dispatch_fast_push(token, report_date, "github-standby-release")
+                    last_dispatch = datetime.now(TAIPEI)
+                time.sleep(15)
+                continue
+            if now - last_dispatch < timedelta(seconds=45):
+                time.sleep(15)
                 continue
             ready, reason = source_is_ready(report_date)
         except (OSError, ValueError) as exc:
@@ -248,11 +260,10 @@ def run_release_watch(token: str, report_date: str, now: datetime) -> None:
             flush=True,
         )
 
-        cooldown_over = last_dispatch is None or now - last_dispatch >= timedelta(minutes=2)
-        if ready and cooldown_over and datetime.now(TAIPEI) < deadline:
+        if ready and datetime.now(TAIPEI) < deadline:
             try:
                 dispatch_fast_push(token, report_date, "github-standby-source-ready")
-                last_dispatch = now
+                last_dispatch = datetime.now(TAIPEI)
             except Exception as exc:  # noqa: BLE001
                 print(f"Dispatch failed; will retry: {type(exc).__name__}: {exc}", flush=True)
 

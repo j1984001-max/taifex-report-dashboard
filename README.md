@@ -141,8 +141,11 @@ Render 特性：
 The fast sender directly dispatches `TAIFEX Next Release Backup` after a send
 attempt; it does not rely on a nested workflow completion event. Only a dated
 receipt from that send window arms the next trading date's environment timer. Waiting does not use
-a runner. The job wakes before the release, checks official source readiness
-and Telegram receipts, then dispatches the existing dated fast push if missing.
+a runner. The job wakes before the release, checks receipts and active runs
+at 15:00 Taipei, and dispatches the dated fast push if missing. The sender
+checks the official tables before publishing; standby probes readiness before
+subsequent retries. A partial Telegram delivery can resume from the same
+validated snapshot without fetching the report again.
 Cloudflare and ordinary standby schedules remain independent. An ordinary
 standby that starts between 08:00 and 09:59 Taipei waits four hours without
 a runner, then checks the same trading day. A failure after Telegram accepts

@@ -10,14 +10,19 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from server import build_report, latest_business_day
-from send_daily_push import capture_report_screenshots, report_is_ready, weekly_view_is_ready
+from server import build_report, fast_fetch_attempt, latest_business_day
+from send_daily_push import capture_report_screenshots, report_is_ready, taifex_source_is_ready, weekly_view_is_ready
 
 
 def build_verified_report(report_date: str) -> dict:
+    history = {}
     for attempt in range(3):
         try:
-            report = build_report(report_date, fast_build=True)
+            with fast_fetch_attempt(report_date, history):
+                ready, reason = taifex_source_is_ready(report_date)
+                if not ready:
+                    raise RuntimeError(reason)
+                report = build_report(report_date, fast_build=True)
             ready, reason = report_is_ready(report, mode="minimal", expected_date=report_date)
             if not ready:
                 raise RuntimeError(reason)
@@ -26,6 +31,8 @@ def build_verified_report(report_date: str) -> dict:
                 raise RuntimeError(weekly_reason)
             return report
         except (OSError, ValueError, RuntimeError) as exc:
+            if not isinstance(exc, OSError):
+                history.clear()
             print(json.dumps({"date": report_date, "verificationBuildAttempt": attempt + 1,
                               "error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False), flush=True)
             if attempt == 2:

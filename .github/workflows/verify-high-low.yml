@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "server.py"
+      - "taifex_calendar.py"
       - "send_daily_push.py"
       - "wantgoo_reconcile.py"
       - "index.html"

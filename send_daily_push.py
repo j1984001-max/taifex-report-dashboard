@@ -981,6 +981,30 @@ def build_ready_report(expected_date: str, report_url: str, *, fast: bool, attem
     raise RuntimeError(f"無法建立報表：{reason}")
 
 
+def resume_fast_report(expected_date: str) -> dict | None:
+    """Resume an interrupted send from the same validated, published inputs."""
+    state = load_delivery_state(expected_date)
+    if not isinstance(state, dict) or state.get("date") != expected_date:
+        return None
+    if high_low_delivery_complete(state) and weekly_delivery_complete(state):
+        return None
+    items = state.get("highLowTelegramItems")
+    partial = isinstance(items, dict) and any(
+        type(items.get(key)) is int and items[key] > 0 for key in ("text_0", "cards", "summary")
+    )
+    if not partial and not high_low_delivery_complete(state):
+        return None
+    try:
+        path, _ = snapshot_paths(expected_date)
+        report = json.loads(path.read_text(encoding="utf-8"))
+        ready, _ = report_is_ready(report, mode="minimal", expected_date=expected_date)
+        if ready and weekly_view_is_ready(report)[0]:
+            return report
+    except (OSError, ValueError, KeyError, AttributeError, IndexError, TypeError):
+        pass
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Send the daily TAIFEX snapshot, Telegram summary, and email.")
     parser.add_argument("--date", help="Target report date in YYYY/MM/DD. Defaults to latest available business day.")
@@ -1073,6 +1097,10 @@ def main() -> None:
                     "mode": "highLowOnly" if args.high_low_only else "delivery",
                 }, ensure_ascii=False), flush=True)
 
+    if args.defer_unready_source:
+        report = resume_fast_report(expected_date)
+        if report is not None:
+            print(json.dumps({"date": expected_date, "resumingVerifiedSnapshot": True}), flush=True)
     if report is None:
         report = build_ready_report(expected_date, report_url, fast=args.snapshot_only, attempts=attempts,
                                     retry_delay=args.retry_delay, defer_unready=args.defer_unready_source)

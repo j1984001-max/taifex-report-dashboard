@@ -12,6 +12,19 @@ SPEC.loader.exec_module(verify)
 
 
 class LiveVerificationTest(unittest.TestCase):
+    def setUp(self):
+        probe = mock.patch.object(verify, "taifex_source_is_ready", return_value=(True, "ok"))
+        self.source = probe.start()
+        self.addCleanup(probe.stop)
+
+    def test_verification_obeys_the_production_date_gate(self):
+        self.source.return_value = False, "old date"
+        with mock.patch.object(verify, "build_report") as build, mock.patch.object(verify.time, "sleep"), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "old date"):
+                verify.build_verified_report("2026/12/11")
+            build.assert_not_called()
+
     def test_transient_official_timeout_retries_without_falling_back(self):
         report = {"meta": {"date": "2026/10/30"}}
         with mock.patch.object(verify, "build_report", side_effect=[TimeoutError("15s"), report]) as build, \

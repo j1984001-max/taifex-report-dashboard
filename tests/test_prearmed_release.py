@@ -20,6 +20,35 @@ def receipt(now):
 
 
 class PrearmTests(unittest.TestCase):
+    def test_first_probe_starts_at_release_and_still_honors_receipts_and_active_runs(self):
+        now = moment(14, 15, 0, month=12)
+        day = "2026/12/14"
+        for complete, active, expected in [(True, False, 0), (False, True, 0), (False, False, 1)]:
+            with patch.object(standby, "datetime", wraps=datetime) as clock, \
+                 patch.object(standby, "sleep_until") as wait, patch.object(standby.time, "sleep"), \
+                 patch.object(standby, "delivery_is_complete", side_effect=[complete, True]), \
+                 patch.object(standby, "fast_push_is_running", return_value=active), \
+                 patch.object(standby, "source_is_ready") as probe, \
+                 patch.object(standby, "dispatch_fast_push") as dispatch:
+                clock.now.return_value = now
+                standby.run_release_watch("test", day, now - timedelta(minutes=20))
+                wait.assert_called_once_with(now, day)
+                probe.assert_not_called()
+                self.assertEqual(dispatch.call_count, expected)
+                if expected:
+                    dispatch.assert_called_once_with("test", day, "github-standby-release")
+
+    def test_watchdog_only_dispatches_missing_same_session(self):
+        with patch.object(standby, "delivery_is_complete", side_effect=[True, False, False]) as check, \
+             patch.object(standby, "fast_push_is_running", side_effect=[True, False]), \
+             patch.object(standby, "dispatch_fast_push") as dispatch:
+            for day, hour in [(11, 14), (11, 19), (12, 15), (25, 15)]:
+                standby.check_missing_delivery("test", moment(day, hour, month=12))
+            check.assert_not_called()
+            for _ in range(3):
+                standby.check_missing_delivery("test", moment(14, 15, month=12))
+            dispatch.assert_called_once_with("test", "2026/12/14", "high-low-watchdog")
+
     def test_direct_handoff_needs_its_own_same_day_receipt(self):
         now = moment(11, 19, 30, month=12)
         sent = now - timedelta(minutes=1)
