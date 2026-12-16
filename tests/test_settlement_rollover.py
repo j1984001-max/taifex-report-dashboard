@@ -1,10 +1,31 @@
 import unittest
+from unittest.mock import patch
 
 import server
 import send_daily_push
 
 
 class SettlementRolloverTest(unittest.TestCase):
+    def test_rollover_does_not_fetch_tomorrows_tables(self):
+        with patch.object(server, "fetch_futures_rows_for_date") as fut, \
+             patch.object(server, "fetch_option_rows_for_date") as opt:
+            for day, contract in [("2026/11/18", "202612"), ("2026/12/16", "202701"),
+                                  ("2026/12/17", "202701")]:
+                with self.subTest(day=day):
+                    self.assertEqual(server.monthly_baseline_rows(day, contract, [1], [2]), (day, [1], [2]))
+            with self.assertRaisesRegex(ValueError, "基準日"):
+                server.monthly_baseline_rows("2026/12/15", "202701", [1], [2])
+            fut.assert_not_called()
+            opt.assert_not_called()
+
+    def test_after_rollover_uses_normal_monthly_baseline(self):
+        with patch.object(server, "fetch_futures_rows_for_date", return_value=[3]) as fut, \
+             patch.object(server, "fetch_option_rows_for_date", return_value=[4]) as opt:
+            result = server.monthly_baseline_rows("2026/12/18", "202701", [1], [2])
+            self.assertEqual(result, ("2026/12/17", [3], [4]))
+            fut.assert_called_once_with("2026/12/17")
+            opt.assert_called_once_with("2026/12/17")
+
     def setUp(self):
         # Official TX daily-market rows for the November 18 settlement day.
         self.expiring = ["TX", "202611", "40950", "41071", "39385", "40025", "▲14", "▲0.03%",

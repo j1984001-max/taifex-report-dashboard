@@ -2155,6 +2155,16 @@ def cycle_start_for_report_date(date_text: str, monthly_code: str | None) -> str
     return date_text if is_rollover_settlement_day(date_text, monthly_code) else None
 
 
+def monthly_baseline_rows(report_date: str, contract: str, futures: list, options: list) -> tuple[str, list, list]:
+    # On settlement day the active TX contract can already be next month's.
+    start = cycle_start_for_report_date(report_date, contract)
+    if not start:
+        raise ValueError(f"月契約基準日與報告日期不符：{contract} / {report_date}")
+    if start == report_date:
+        return start, futures, options
+    return start, fetch_futures_rows_for_date(start), fetch_option_rows_for_date(start)
+
+
 def sum_foreign_futures_cycle_changes(
     end_date: str,
     start_date: str,
@@ -5005,10 +5015,10 @@ def build_report(
     base_date = oi_change["date"] or effective_date
     futures_history = fetch_futures_history_rows(base_date, 5)
     option_history = fetch_option_history_rows(base_date, 5)
-    monthly_cycle_start_date = monthly_cycle_start(tx_reference["contract"])
+    monthly_cycle_start_date, cycle_start_rows, option_cycle_start_rows = monthly_baseline_rows(
+        base_date, tx_reference["contract"], futures_contracts, option_contracts,
+    )
     weekly_cycle_start_date = cycle_start_thursday(base_date)
-    cycle_start_rows = futures_contracts if monthly_cycle_start_date == base_date else fetch_futures_rows_for_date(monthly_cycle_start_date)
-    option_cycle_start_rows = option_contracts if monthly_cycle_start_date == base_date else fetch_option_rows_for_date(monthly_cycle_start_date)
     large_previous_date, large_previous_rows = fetch_previous_large_trader_business_day(base_date, tx_reference["contract"])
     large_option_previous_date, large_option_previous_rows = fetch_previous_large_trader_option_business_day(base_date, tx_reference["contract"])
     previous_by_type = {row["contractType"]: row for row in (large_previous_rows or [])}
