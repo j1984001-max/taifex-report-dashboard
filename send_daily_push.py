@@ -955,9 +955,8 @@ def build_ready_report(expected_date: str, report_url: str, *, fast: bool, attem
                 try:
                     started = time.monotonic()
                     report, _ = cached_report(expected_date, report_url, force_refresh=True, fast_build=fast)
+                    # Weekly validation belongs to send_weekly_screenshot, after the high/low receipts.
                     ready, reason = report_is_ready(report, mode="minimal", expected_date=expected_date)
-                    if ready and core_only:
-                        ready, reason = weekly_view_is_ready(report)
                     print(json.dumps({
                         "date": report["meta"]["date"], "reportBuildSeconds": round(time.monotonic() - started, 2),
                         "reusedPageReads": scope.page_hits if scope else 0,

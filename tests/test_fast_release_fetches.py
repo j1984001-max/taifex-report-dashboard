@@ -15,6 +15,18 @@ DATE, PRIOR = "2026/12/07", "2026/12/04"
 
 
 class FastReleaseFetchTest(unittest.TestCase):
+    def test_late_weekly_data_does_not_delay_valid_high_low_cards(self):
+        report = server.load_snapshot(DATE, server.PUBLIC_BASE_URL)[0]
+        report["changeOverview"]["weeklyQuickView"]["groups"] = []
+        with mock.patch.dict(push.os.environ, {"DEFER_OPTION_DETAILS": "1"}), \
+             mock.patch.object(push, "taifex_source_is_ready", return_value=(True, "ok")) as source, \
+             mock.patch.object(push, "cached_report", return_value=(report, "key")):
+            ready = push.build_ready_report(DATE, "test", fast=True, attempts=1, retry_delay=0, defer_unready=True)
+            source.assert_called_once_with(DATE, include_option_oi=False)
+            self.assertIs(ready, report)
+            with self.assertRaisesRegex(RuntimeError, "週契約"):
+                push.send_weekly_screenshot(ready, {}, "test", "test")
+
     def test_high_low_gate_does_not_require_option_details_but_rejects_stale_core(self):
         def read(host, path, params):
             self.assertNotIn(path, ("/cht/7/dailyIndOptChgData", "/cht/3/optDailyMarketExcel"))

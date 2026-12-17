@@ -2090,7 +2090,7 @@
 
             pdfBtn.disabled = Boolean(report.meta.optionDetailsPending);
             const deferredSections = report.meta.optionDetailsPending
-                ? '<p role="status" class="py-4 font-bold">高低點與週契約已更新。選擇權支撐壓力、履約價明細、買賣權比及完整 PDF 待更新。</p>'
+                ? '<p role="status" class="py-4 font-bold">高低點已更新。選擇權支撐壓力、履約價明細、買賣權比及完整 PDF 待更新。</p>'
                 : [
                     renderTableE(tables.E),
                     renderTableF(tables.F),
