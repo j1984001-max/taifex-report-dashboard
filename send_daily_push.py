@@ -28,6 +28,7 @@ from server import (
     build_telegram_important_date_lines,
     cache_key,
     cached_report,
+    complete_option_details,
     fast_fetch_attempt,
     find_table,
     latest_business_day,
@@ -882,7 +883,7 @@ def report_is_ready(
     return True, "ok"
 
 
-def taifex_source_is_ready(expected_date: str) -> tuple[bool, str]:
+def taifex_source_is_ready(expected_date: str, *, include_option_oi: bool = False) -> tuple[bool, str]:
     def table_has_nonzero_values(html: str, token: str, columns: tuple[int, ...]) -> bool:
         table = find_table(parse_tables(html), token)
         for row in table:
@@ -920,13 +921,9 @@ def taifex_source_is_ready(expected_date: str) -> tuple[bool, str]:
             },
             None,
         ),
-        (
-            "OI 增減",
-            "/cht/7/dailyIndOptChgData",
-            {"queryDate": expected_date},
-            None,
-        ),
     ]
+    if include_option_oi:
+        checks.append(("OI 增減", "/cht/7/dailyIndOptChgData", {"queryDate": expected_date}, None))
     for label, path, data, nonzero_check in checks:
         try:
             html = request_html(TAIFEX, path, data)
@@ -949,15 +946,18 @@ def build_ready_report(expected_date: str, report_url: str, *, fast: bool, attem
     history = {}
     saw_ready_source = False
     reason = "unknown"
+    core_only = fast and os.environ.get("DEFER_OPTION_DETAILS") == "1"
     for index in range(attempts):
         with (fast_fetch_attempt(expected_date, history) if fast else nullcontext()) as scope:
-            source_ready, reason = taifex_source_is_ready(expected_date)
+            source_ready, reason = taifex_source_is_ready(expected_date, include_option_oi=not core_only)
             if source_ready:
                 saw_ready_source = True
                 try:
                     started = time.monotonic()
                     report, _ = cached_report(expected_date, report_url, force_refresh=True, fast_build=fast)
                     ready, reason = report_is_ready(report, mode="minimal", expected_date=expected_date)
+                    if ready and core_only:
+                        ready, reason = weekly_view_is_ready(report)
                     print(json.dumps({
                         "date": report["meta"]["date"], "reportBuildSeconds": round(time.monotonic() - started, 2),
                         "reusedPageReads": scope.page_hits if scope else 0,
@@ -984,7 +984,7 @@ def build_ready_report(expected_date: str, report_url: str, *, fast: bool, attem
 def resume_fast_report(expected_date: str) -> dict | None:
     """Resume an interrupted send from the same validated, published inputs."""
     state = load_delivery_state(expected_date)
-    if not isinstance(state, dict) or state.get("date") != expected_date:
+    if not isinstance(state, dict) or (state and state.get("date") != expected_date):
         return None
     if high_low_delivery_complete(state) and weekly_delivery_complete(state):
         return None
@@ -992,7 +992,8 @@ def resume_fast_report(expected_date: str) -> dict | None:
     partial = isinstance(items, dict) and any(
         type(items.get(key)) is int and items[key] > 0 for key in ("text_0", "cards", "summary")
     )
-    if not partial and not high_low_delivery_complete(state):
+    # A checkout can already have a complete snapshot before the first receipt.
+    if not partial and not high_low_delivery_complete(state) and os.environ.get("DEFER_OPTION_DETAILS") != "1":
         return None
     try:
         path, _ = snapshot_paths(expected_date)
@@ -1003,6 +1004,25 @@ def resume_fast_report(expected_date: str) -> dict | None:
     except (OSError, ValueError, KeyError, AttributeError, IndexError, TypeError):
         pass
     return None
+
+
+def publish_option_details(expected_date: str) -> None:
+    """Finish today's published snapshot only after Telegram accepted all three images."""
+    path, _ = snapshot_paths(expected_date)
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if not report["meta"].get("optionDetailsPending"):
+        return
+    state = load_delivery_state(expected_date)
+    if (state.get("date") != expected_date or not high_low_delivery_complete(state)
+            or not weekly_delivery_complete(state)):
+        raise RuntimeError("高低點或週契約回執不完整")
+    with fast_fetch_attempt(expected_date, {}):
+        complete_option_details(expected_date, report, fast_build=True)
+    ready, reason = report_is_ready(report, mode="full", expected_date=expected_date)
+    if not ready:
+        raise ValueError(reason)
+    save_snapshot(expected_date, report)
+    print(publish_snapshot(expected_date), flush=True)
 
 
 def main() -> None:
@@ -1138,10 +1158,6 @@ def main() -> None:
     token = load_telegram_token()
     high_low_focus = build_high_low_focus_overview(report)
     high_low_messages = split_telegram_text(high_low_focus)
-    quick_overview = build_quick_overview(report)
-    quick_messages = split_telegram_text(quick_overview)
-    send_full_telegram = os.environ.get("SEND_FULL_TELEGRAM", "0") == "1"
-    full_messages = split_telegram_text(decorate_telegram_text(report["telegram"])) if send_full_telegram else []
 
     results = send_high_low_bundle(report, delivery_state, token, args.chat_id, high_low_messages,
                                     force=args.force_high_low_resend)
@@ -1161,6 +1177,7 @@ def main() -> None:
         return
 
     if delivery_state.get("detailTelegram") is not True:
+        quick_messages = split_telegram_text(build_quick_overview(report))
         for message in quick_messages:
             results.append(send_telegram_message(token, args.chat_id, message))
 
@@ -1220,6 +1237,8 @@ def main() -> None:
 
     # Full Telegram text is optional. By default, avoid sending the older text-only
     # complete-report format after the new overview screenshots.
+    send_full_telegram = os.environ.get("SEND_FULL_TELEGRAM", "0") == "1"
+    full_messages = split_telegram_text(decorate_telegram_text(report["telegram"])) if send_full_telegram else []
     for message in full_messages:
         results.append(send_telegram_message(token, args.chat_id, message))
 

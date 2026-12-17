@@ -7,6 +7,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ScreenshotWorkflowTest(unittest.TestCase):
+    def test_option_backfill_follows_verification_and_cannot_resend(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/high-low-fast-push.yml").read_text())
+        steps = workflow["jobs"]["high-low-fast-push"]["steps"]
+        source = next(step for step in steps if step.get("id") == "source")
+        verify = next(step for step in steps if step.get("name") == "Verify high-low delivery")
+        details = next(step for step in steps if "publish_option_details" in step.get("run", ""))
+        self.assertEqual(source["env"]["DEFER_OPTION_DETAILS"], "1")
+        self.assertLess(steps.index(verify), steps.index(details))
+        self.assertIn("steps.send.outcome == 'success'", details["if"])
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", details["env"])
+        self.assertTrue(details["continue-on-error"])
+
     def test_receipt_not_upstream_conclusion_controls_next_release(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/high-low-prearm.yml").read_text())["jobs"]
         self.assertNotIn("conclusion", jobs["plan"]["if"])
@@ -66,6 +78,8 @@ class ScreenshotWorkflowTest(unittest.TestCase):
         self.assertEqual(workflows[0]["concurrency"], workflows[1]["concurrency"])
         for workflow in workflows:
             steps = next(iter(workflow["jobs"].values()))["steps"]
+            checkout = next(step for step in steps if step.get("name") == "Checkout")
+            self.assertEqual(checkout["with"]["ref"], "main")
             verifier = next(step for step in steps if step.get("name") == "Verify published snapshot")
             self.assertIn("steps.target.outputs.run == 'true'", verifier["if"])
 

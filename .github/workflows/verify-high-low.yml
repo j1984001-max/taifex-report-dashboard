@@ -62,6 +62,7 @@ jobs:
       - name: Verify official current data and all three screenshots
         if: inputs.live == true
         env:
+          DEFER_OPTION_DETAILS: "1"
           REQUEST_MIN_INTERVAL_SECONDS: "0.35"
           REQUEST_TIMEOUT_SECONDS: "15"
           REQUEST_MAX_RETRIES: "1"

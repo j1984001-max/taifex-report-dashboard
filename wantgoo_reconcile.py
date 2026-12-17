@@ -454,10 +454,11 @@ def refresh_overview(result: dict, before: dict) -> None:
     result["tables"]["C"]["highlights"] = large_notes
     result["tables"]["D"]["highlights"] = options["highlights"]
     result["tables"]["B"]["categoryAnalysis"] = server.build_futures_category_analysis(result["tables"]["B"]["rows"])
-    result["analysis"] = server.build_analysis(result)
-    overview["prediction"] = server.build_overview_prediction(result)
-    result["telegram"] = server.build_telegram_text(result)
-    result["email"] = server.build_email_text(result)
+    if not result["meta"].get("optionDetailsPending"):
+        result["analysis"] = server.build_analysis(result)
+        overview["prediction"] = server.build_overview_prediction(result)
+        result["telegram"] = server.build_telegram_text(result)
+        result["email"] = server.build_email_text(result)
 
 
 def apply_saved_reference(report: dict) -> dict:
@@ -634,7 +635,8 @@ def reconcile_report(report: dict, reference: dict, *, dry_run: bool = True) -> 
     elif "originalReport" in previous:
         audit["originalReport"] = previous["originalReport"]
     aligned["meta"]["wantgooReconciliation"] = audit["summary"]
-    server.save_snapshot(date, aligned, server.build_report_pdf(aligned) if comparison["differences"] else None)
+    needs_pdf = comparison["differences"] and not aligned["meta"].get("optionDetailsPending")
+    server.save_snapshot(date, aligned, server.build_report_pdf(aligned) if needs_pdf else None)
     save_audit(audit)
     publish_snapshot(date)
     notify_result(aligned, audit, previous)

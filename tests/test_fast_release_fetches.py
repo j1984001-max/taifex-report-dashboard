@@ -15,6 +15,58 @@ DATE, PRIOR = "2026/12/07", "2026/12/04"
 
 
 class FastReleaseFetchTest(unittest.TestCase):
+    def test_high_low_gate_does_not_require_option_details_but_rejects_stale_core(self):
+        def read(host, path, params):
+            self.assertNotIn(path, ("/cht/7/dailyIndOptChgData", "/cht/3/optDailyMarketExcel"))
+            label = "商品 名稱" if "callsAndPuts" in path else "臺股期貨"
+            return DATE + "<table><tr><td>" + label + "</td>" + "<td>1</td>" * 15 + "</tr></table>"
+
+        with mock.patch.object(push, "request_html", side_effect=read) as fetch:
+            self.assertEqual(push.taifex_source_is_ready(DATE), (True, "ok"))
+            self.assertEqual(fetch.call_count, 3)
+            self.assertFalse(push.taifex_source_is_ready("2026/12/08")[0])
+
+    def test_pending_snapshot_survives_late_or_stale_details_and_keeps_verified_rows(self):
+        report = server.load_snapshot(DATE, server.PUBLIC_BASE_URL)[0]
+        report["meta"]["optionDetailsPending"] = True
+        e = report["tables"].pop("E")
+        report["tables"].pop("F")
+        g = report["tables"].pop("G")
+        for key in ("analysis", "telegram", "email"):
+            report.pop(key, None)
+        report["changeOverview"].pop("prediction", None)
+        self.assertTrue(push.report_is_ready(report, mode="minimal", expected_date=DATE)[0])
+        self.assertFalse(push.report_is_ready(report, expected_date=DATE)[0])
+        oi = ("<table><tr><th>前一日</th></tr><tr><td>" + DATE + "</td><td>10</td>"
+              "<td>" + PRIOR + "</td><td>9</td><td>1</td></tr></table>")
+        receipt = {"date": DATE, "highLowTelegram": True, "highLowTelegramMessageIds": [1, 2, 3],
+                   "highLowTelegramItemCount": 3, "weeklyTelegram": True, "weeklyTelegramMessageId": 4}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            path.write_text(json.dumps(report))
+            with mock.patch.object(push, "snapshot_paths", return_value=(path, None)), \
+                 mock.patch.object(push, "load_delivery_state", return_value=receipt), \
+                 mock.patch.object(push, "publish_snapshot", return_value="ok") as publish, \
+                 mock.patch.object(push, "save_snapshot") as save, \
+                 mock.patch.object(server, "request_html") as fetch, \
+                 mock.patch.object(server, "build_support_pressure_charts",
+                                   return_value={**e, "combinedHighlights": e["highlights"]}), \
+                 mock.patch.object(server, "fetch_pc_ratio", return_value=g["rows"]):
+                for pages in ([oi, TimeoutError()], [oi, PRIOR], [oi, DATE, DATE]):
+                    fetch.side_effect = pages
+                    with self.assertRaises((TimeoutError, ValueError)):
+                        push.publish_option_details(DATE)
+                save.assert_not_called()
+                publish.assert_not_called()
+                fetch.side_effect = [oi, DATE, PRIOR]
+                push.publish_option_details(DATE)
+                publish.assert_called_once_with(DATE)
+                updated = save.call_args.args[1]
+                self.assertNotIn("optionDetailsPending", updated["meta"])
+                self.assertTrue(push.report_is_ready(updated, expected_date=DATE)[0])
+                for field in ("highLowAlignmentRows", "highLowAlignmentSummaryRows", "weeklyQuickView"):
+                    self.assertEqual(updated["changeOverview"][field], report["changeOverview"][field])
+
     def test_fast_history_reuses_only_prior_matching_contract_and_recomputes_deltas(self):
         day = "2026/12/10"
         report = server.load_snapshot(day, server.PUBLIC_BASE_URL)[0]

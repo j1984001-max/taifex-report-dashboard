@@ -120,6 +120,7 @@ jobs:
         id: source
         if: steps.delivery.outputs.done != 'true'
         env:
+          DEFER_OPTION_DETAILS: "1"
           PUBLIC_BASE_URL: https://taifex-report-dashboard.onrender.com
           REPORT_MAX_RETRIES: "2"
           REPORT_RETRY_DELAY_SECONDS: "5"
@@ -223,6 +224,19 @@ jobs:
               "updatedAt": delivery.get("updatedAt"),
           }, ensure_ascii=False))
           PY
+
+      - name: Complete option tables after verified delivery
+        if: success() && steps.send.outcome == 'success'
+        # The regular daily push still rebuilds the full report if TAIFEX stays slow.
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          TARGET_REPORT_DATE: ${{ steps.delivery.outputs.date }}
+          REQUEST_MIN_INTERVAL_SECONDS: "0.35"
+          REQUEST_TIMEOUT_SECONDS: "60"
+          REQUEST_MAX_RETRIES: "1"
+          REQUEST_RETRY_BASE_SECONDS: "2"
+        run: python3 -u -c 'import os, send_daily_push as push; push.publish_option_details(os.environ["TARGET_REPORT_DATE"])'
 
       - name: Upload high-low results
         if: always()

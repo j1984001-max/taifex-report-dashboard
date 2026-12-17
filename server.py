@@ -4947,24 +4947,6 @@ def build_report(
     tx_reference = fetch_tx_reference_for_date(report_date)
     if not futures_contracts or not option_contracts or not tx_reference:
         raise ValueError("期交所核心表格尚未完整")
-    current_option_market_html = request_html(
-        TAIFEX,
-        "/cht/3/optDailyMarketExcel",
-        {
-            "queryType": "2",
-            "marketCode": "0",
-            "commodity_id": "TXO",
-            "commodity_id2": "",
-            "queryDate": report_date,
-        } if report_date else None,
-    )
-    oi_change_html = request_html(
-        TAIFEX,
-        "/cht/7/dailyIndOptChgData",
-        {"queryDate": report_date} if report_date else None,
-    )
-
-    oi_change_table = find_table(parse_tables(oi_change_html), "前一日")
     effective_date = report_date
     total_summary = build_total_summary(futures_contracts, option_contracts)
 
@@ -5011,8 +4993,7 @@ def build_report(
         raise ValueError("找不到大額交易人資料")
     large_trader = next((row for row in large_trader_rows if row["contractType"] == "monthly"), large_trader_rows[0])
     large_trader_option_rows = fetch_large_trader_option_for_date(effective_date, tx_reference["contract"]) or []
-    oi_change = parse_oi_change(oi_change_table, effective_date)
-    base_date = oi_change["date"] or effective_date
+    base_date = effective_date
     futures_history = fetch_futures_history_rows(base_date, 5)
     option_history = fetch_option_history_rows(base_date, 5)
     monthly_cycle_start_date, cycle_start_rows, option_cycle_start_rows = monthly_baseline_rows(
@@ -5077,45 +5058,6 @@ def build_report(
     futures_category_analysis = build_futures_category_analysis(futures_contracts)
     futures_delta_overview = build_futures_delta_overview(futures_contracts)
     option_delta_overview = build_option_delta_overview(option_contracts)
-    previous_option_market_date = oi_change["previousDate"]
-    previous_option_market_html = None
-    if previous_option_market_date:
-        previous_option_market_html = request_html(
-            TAIFEX,
-            "/cht/3/optDailyMarketExcel",
-            {
-                "queryType": "2",
-                "marketCode": "0",
-                "commodity_id": "TXO",
-                "commodity_id2": "",
-                "queryDate": previous_option_market_date,
-            },
-        )
-    else:
-        previous_option_market_date, previous_option_market_html = fetch_previous_available_option_market(base_date)
-        oi_change["previousDate"] = previous_option_market_date
-
-    support_pressure = build_support_pressure_charts(
-        current_option_market_html,
-        previous_option_market_html,
-        base_date,
-        tx_reference,
-    )
-    oi_change_detail = build_oi_change_detail(support_pressure)
-    try:
-        pc_ratio = fetch_pc_ratio(base_date)
-    except (TimeoutError, ConnectionError, urllib.error.URLError):
-        if not fast_build:
-            raise
-        pc_ratio = []
-    pc_ratio_method = "official"
-    if not pc_ratio or (fast_build and pc_ratio[0]["date"] != base_date):
-        pc_ratio, pc_ratio_method = fetch_pc_ratio_fallback(
-            base_date, market_pages={base_date: current_option_market_html,
-                                     previous_option_market_date: previous_option_market_html},
-        )
-        if fast_build and (not pc_ratio or pc_ratio[0]["date"] != base_date):
-            raise ValueError(f"PCR 缺少當日資料 {base_date}")
     important_dates = load_previous_important_dates(base_date) if fast_build else None
     if important_dates is None:
         important_dates = build_important_dates(base_date)
@@ -5283,58 +5225,6 @@ def build_report(
                     *option_delta_overview["highlights"],
                 ],
                 "sources": [f"{TAIFEX}/cht/3/callsAndPutsDate"],
-            },
-            "E": {
-                "title": "E. 選擇權支撐壓力詳細版",
-                "date": base_date,
-                "unit": "口",
-                "txSettlement": support_pressure["txSettlement"],
-                "monthlyContract": support_pressure["monthlyContract"],
-                "charts": support_pressure["charts"],
-                "sharedSupport": support_pressure["sharedSupport"],
-                "sharedResistance": support_pressure["sharedResistance"],
-                "interpretation": "本表同時整理三張圖：月選主契約、最近一期 W、最近一期 F。每張圖都用同一個近月 TX 結算價做 ATM 對照，方便直接比較不同序列的支撐與壓力是否集中。",
-                "highlights": support_pressure["combinedHighlights"],
-                "sources": [f"{TAIFEX}/cht/3/optDailyMarketExcel"],
-            },
-            "F": {
-                "title": "F. OI 增減詳細版",
-                "date": base_date,
-                "unit": "口",
-                "overall": oi_change,
-                "rows": oi_change_detail,
-                "interpretation": (
-                    "本表分成兩層：上半部是官方整體未平倉量增減；下半部是同一近月序列各履約價 OI 與前一交易日相比的增減。"
-                ),
-                "highlights": [
-                    (
-                        f"整體未平倉量較前一交易日變動 {oi_change['change']:+,} 口。"
-                        if oi_change["change"] is not None else
-                        "官方整體未平倉量增減表本日回傳缺資料。"
-                    ),
-                    summarize_oi_focus(oi_change_detail),
-                    "履約價增減為以當日近月序列 OI 減去前一交易日同序列 OI 計算。",
-                ],
-                "sources": [
-                    f"{TAIFEX}/cht/7/dailyIndOptChgData",
-                    f"{TAIFEX}/cht/3/optDailyMarketExcel",
-                ],
-            },
-            "G": {
-                "title": "G. Put/Call Ratio / 買賣權比",
-                "date": base_date,
-                "unit": "口、%",
-                "rows": pc_ratio,
-                "method": pc_ratio_method,
-                "interpretation": (
-                    "本表使用臺指選擇權買賣權比，觀察成交量與未平倉量在賣權與買權之間的相對強弱。"
-                    if pc_ratio_method == "official"
-                    else "本表因官方 PCR 端點未回傳資料列，改用期交所 optDailyMarketExcel 將 TXO 全部序列的 Put/Call 成交量與未平倉量加總計算。"
-                ),
-                "highlights": summarize_pc_ratio(pc_ratio) + [
-                    "本表官方定義為週契約與各到期月份契約合併計算。" if pc_ratio_method == "official" else "本表為自行計算口徑：TXO 全部序列合計。"
-                ],
-                "sources": [f"{BQ888}/cht/3/pcRatioDown"] if pc_ratio_method == "official" else [f"{TAIFEX}/cht/3/optDailyMarketExcel", f"{BQ888}/cht/3/pcRatioDown"],
             },
         },
     }
@@ -5601,16 +5491,145 @@ def build_report(
         large_cycle_rows.get("weekly") or [], large_option_cycle_rows.get("weekly") or [],
         large_previous_date, large_option_previous_date,
     )
+    if fast_build and os.environ.get("DEFER_OPTION_DETAILS") == "1":
+        report["meta"]["optionDetailsPending"] = True
+        return report
+    return complete_option_details(base_date, report, fast_build=fast_build)
+
+
+@isolated_report_fetches
+def complete_option_details(report_date: str, report: dict[str, Any], *, fast_build: bool = False) -> dict[str, Any]:
+    """Add the slow TXO market tables without rebuilding the verified high/low data."""
+    base_date = report["meta"]["date"]
+    if base_date != report_date:
+        raise ValueError("選擇權明細日期與報表不符")
+    tx_reference = {
+        "contract": report["tables"]["D"]["monthlyContract"],
+        "settlement": report["meta"]["txSettlementHistory"][base_date]["settlement"],
+    }
+    oi_change_html = request_html(TAIFEX, "/cht/7/dailyIndOptChgData", {"queryDate": base_date})
+    oi_change = parse_oi_change(find_table(parse_tables(oi_change_html), "前一日"), base_date)
+    current_option_market_html = request_html(
+        TAIFEX,
+        "/cht/3/optDailyMarketExcel",
+        {
+            "queryType": "2",
+            "marketCode": "0",
+            "commodity_id": "TXO",
+            "commodity_id2": "",
+            "queryDate": report_date,
+        },
+    )
+    if extract_page_date(current_option_market_html) != base_date:
+        raise ValueError(f"選擇權行情日期不符：預期 {base_date}")
+    previous_option_market_date = oi_change["previousDate"]
+    previous_option_market_html = None
+    if previous_option_market_date:
+        previous_option_market_html = request_html(
+            TAIFEX,
+            "/cht/3/optDailyMarketExcel",
+            {
+                "queryType": "2",
+                "marketCode": "0",
+                "commodity_id": "TXO",
+                "commodity_id2": "",
+                "queryDate": previous_option_market_date,
+            },
+        )
+    else:
+        previous_option_market_date, previous_option_market_html = fetch_previous_available_option_market(base_date)
+        oi_change["previousDate"] = previous_option_market_date
+
+    if (not previous_option_market_date or previous_option_market_date >= base_date
+            or not previous_option_market_html or extract_page_date(previous_option_market_html) != previous_option_market_date):
+        raise ValueError(f"前一交易日選擇權行情日期不符：預期 {previous_option_market_date}")
+    support_pressure = build_support_pressure_charts(
+        current_option_market_html,
+        previous_option_market_html,
+        base_date,
+        tx_reference,
+    )
+    oi_change_detail = build_oi_change_detail(support_pressure)
+    try:
+        pc_ratio = fetch_pc_ratio(base_date)
+    except (TimeoutError, ConnectionError, urllib.error.URLError):
+        if not fast_build:
+            raise
+        pc_ratio = []
+    pc_ratio_method = "official"
+    if not pc_ratio or (fast_build and pc_ratio[0]["date"] != base_date):
+        pc_ratio, pc_ratio_method = fetch_pc_ratio_fallback(
+            base_date, market_pages={base_date: current_option_market_html,
+                                     previous_option_market_date: previous_option_market_html},
+        )
+        if fast_build and (not pc_ratio or pc_ratio[0]["date"] != base_date):
+            raise ValueError(f"PCR 缺少當日資料 {base_date}")
+
+    report["tables"].update({
+        "E": {
+            "title": "E. 選擇權支撐壓力詳細版",
+            "date": base_date,
+            "unit": "口",
+            "txSettlement": support_pressure["txSettlement"],
+            "monthlyContract": support_pressure["monthlyContract"],
+            "charts": support_pressure["charts"],
+            "sharedSupport": support_pressure["sharedSupport"],
+            "sharedResistance": support_pressure["sharedResistance"],
+            "interpretation": "本表同時整理三張圖：月選主契約、最近一期 W、最近一期 F。每張圖都用同一個近月 TX 結算價做 ATM 對照，方便直接比較不同序列的支撐與壓力是否集中。",
+            "highlights": support_pressure["combinedHighlights"],
+            "sources": [f"{TAIFEX}/cht/3/optDailyMarketExcel"],
+        },
+        "F": {
+            "title": "F. OI 增減詳細版",
+            "date": base_date,
+            "unit": "口",
+            "overall": oi_change,
+            "rows": oi_change_detail,
+            "interpretation": (
+                "本表分成兩層：上半部是官方整體未平倉量增減；下半部是同一近月序列各履約價 OI 與前一交易日相比的增減。"
+            ),
+            "highlights": [
+                (
+                    f"整體未平倉量較前一交易日變動 {oi_change['change']:+,} 口。"
+                    if oi_change["change"] is not None else
+                    "官方整體未平倉量增減表本日回傳缺資料。"
+                ),
+                summarize_oi_focus(oi_change_detail),
+                "履約價增減為以當日近月序列 OI 減去前一交易日同序列 OI 計算。",
+            ],
+            "sources": [
+                f"{TAIFEX}/cht/7/dailyIndOptChgData",
+                f"{TAIFEX}/cht/3/optDailyMarketExcel",
+            ],
+        },
+        "G": {
+            "title": "G. Put/Call Ratio / 買賣權比",
+            "date": base_date,
+            "unit": "口、%",
+            "rows": pc_ratio,
+            "method": pc_ratio_method,
+            "interpretation": (
+                "本表使用臺指選擇權買賣權比，觀察成交量與未平倉量在賣權與買權之間的相對強弱。"
+                if pc_ratio_method == "official"
+                else "本表因官方 PCR 端點未回傳資料列，改用期交所 optDailyMarketExcel 將 TXO 全部序列的 Put/Call 成交量與未平倉量加總計算。"
+            ),
+            "highlights": summarize_pc_ratio(pc_ratio) + [
+                "本表官方定義為週契約與各到期月份契約合併計算。" if pc_ratio_method == "official" else "本表為自行計算口徑：TXO 全部序列合計。"
+            ],
+            "sources": [f"{BQ888}/cht/3/pcRatioDown"] if pc_ratio_method == "official" else [f"{TAIFEX}/cht/3/optDailyMarketExcel", f"{BQ888}/cht/3/pcRatioDown"],
+        },
+    })
     report["analysis"] = build_analysis(report)
     report["changeOverview"]["prediction"] = build_overview_prediction(report)
     report["telegram"] = build_telegram_text(report)
     report["email"] = build_email_text(report)
+    report["meta"].pop("optionDetailsPending", None)
     return report
 
 
 def report_cache_control(report: dict[str, Any]) -> str:
     meta = report.get("meta") or {}
-    if meta.get("fallbackReason") or meta.get("date") == latest_business_day():
+    if meta.get("fallbackReason") or meta.get("optionDetailsPending") or meta.get("date") == latest_business_day():
         return "no-store"
     return "public, max-age=86400, stale-while-revalidate=604800"
 
@@ -5686,6 +5705,12 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 report_url = f"http://{host}/{report_query}"
             payload, key = cached_report(report_date, report_url, force_refresh=force_refresh)
+            if payload["meta"].get("optionDetailsPending"):
+                self.send_response(503)
+                self.send_header("Retry-After", "60")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             ttl = cache_ttl_for_date(payload["meta"]["date"])
             cached = load_cached_report(key, ttl)
             pdf_data = cached[1] if cached else None
