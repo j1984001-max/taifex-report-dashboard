@@ -17,22 +17,28 @@ def levels_delivery_complete(state: dict, date: str) -> bool:
 
 
 def _match_side(rows: list[dict], *, short: bool) -> dict:
+    """Process exits newest first, then consume the closest eligible earlier entries."""
     price_key, change_key = (("futuresHigh", "foreignFuturesSellDay") if short
                              else ("futuresLow", "foreignFuturesBuyDay"))
-    lots, matches = [], []
+    # Both passes use the same descending session order and a fresh 30-day inventory.
+    lots = [
+        {"date": row["date"], "price": row[price_key], "added": row[change_key], "remaining": row[change_key]}
+        for row in rows if row[change_key] > 0
+    ]
+    matches = []
     unmatched = 0
     for row in rows:
         price, change = row[price_key], row[change_key]
-        if change > 0:
-            lots.append({"date": row["date"], "price": price, "added": change, "remaining": change})
+        if change >= 0:
             continue
-        # Newest eligible lot first. Never carry excess reductions into a future day.
         reduction = -change
-        for lot in reversed(lots):
+        for lot in lots:
             if not reduction:
                 break
+            if lot["date"] >= row["date"] or not lot["remaining"]:
+                continue
             profitable = lot["price"] > price if short else lot["price"] < price
-            if not profitable or not lot["remaining"]:
+            if not profitable:
                 continue
             qty = min(reduction, lot["remaining"])
             lot["remaining"] -= qty
@@ -53,8 +59,8 @@ def _match_side(rows: list[dict], *, short: bool) -> dict:
     added = sum(lot["added"] for lot in lots)
     closed = sum(m["qty"] for m in matches)
     return {"levels": levels, "added": added, "closed": closed, "remaining": added - closed,
-            "unmatched": unmatched, "matches": matches, "dayChange": rows[-1][change_key],
-            "dayPrice": rows[-1][price_key]}
+            "unmatched": unmatched, "matches": matches, "dayChange": rows[0][change_key],
+            "dayPrice": rows[0][price_key]}
 
 
 def build_foreign_levels(rows: list[dict], date: str) -> dict:
@@ -73,8 +79,7 @@ def build_foreign_levels(rows: list[dict], date: str) -> dict:
         expected -= timedelta(days=1)
         while not is_business_day(expected):
             expected -= timedelta(days=1)
-    ordered.reverse()
-    return {"date": date, "start": ordered[0]["date"], "short": _match_side(ordered, short=True),
+    return {"date": date, "start": ordered[-1]["date"], "short": _match_side(ordered, short=True),
             "long": _match_side(ordered, short=False)}
 
 

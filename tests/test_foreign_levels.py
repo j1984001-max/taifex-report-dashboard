@@ -37,17 +37,23 @@ class ForeignLevelsTest(unittest.TestCase):
         view = levels.build_foreign_levels(self.rows, DATE)
         self.assertEqual(view["start"], "2026/11/09")
         short, long = view["short"], view["long"]
+        self.assertEqual((short["dayPrice"], short["dayChange"]), (39667, 1735))
+        self.assertEqual((long["dayPrice"], long["dayChange"]), (38400, -961))
         self.assertEqual([(m["exit"], m["exitPrice"], m["qty"]) for m in short["matches"]
                           if m["entry"] == "2026/12/10"],
-                         [("2026/12/11", 37584, 1269), ("2026/12/14", 37829, 166)])
+                         [("2026/12/16", 37080, 1204), ("2026/12/14", 37829, 231)])
+        self.assertEqual([(m["exit"], m["qty"]) for m in short["matches"] if m["entry"] == "2026/11/13"],
+                         [("2026/12/04", 265)])
         self.assertEqual([(m["price"], m["qty"]) for m in long["matches"] if m["exit"] == DATE],
-                         [(36987, 355), (36480, 606)])
+                         [(36987, 961)])
+        self.assertEqual([(m["price"], m["qty"]) for m in long["matches"] if m["exit"] == "2026/12/17"],
+                         [(36987, 824), (36480, 606)])
         self.assertEqual({l["price"]: l["remaining"] for l in short["levels"]},
-                         {39667: 1735, 38575: 934, 37673: 2283, 37119: 2661, 36786: 1451})
+                         {39667: 1735, 39652: 7, 38890: 1114, 38575: 934, 37673: 2283, 37119: 3865, 36786: 1451})
         self.assertEqual({l["price"]: l["remaining"] for l in long["levels"]},
-                         {41130: 390, 40714: 5844, 39761: 4081, 38847: 2434, 36480: 1473})
-        for side, key, total, unmatched in ((short, "foreignFuturesSellDay", 9064, 16416),
-                                             (long, "foreignFuturesBuyDay", 14222, 26275)):
+                         {41130: 390, 40714: 5844, 39761: 5022, 38847: 2434, 38386: 64, 36480: 1473})
+        for side, key, total, unmatched in ((short, "foreignFuturesSellDay", 11389, 18741),
+                                             (long, "foreignFuturesBuyDay", 15227, 27280)):
             self.assertEqual((side["remaining"], side["unmatched"]), (total, unmatched))
             self.assertEqual(sum(l["remaining"] for l in side["levels"]), total)
             self.assertEqual(side["added"] - side["closed"], total)
@@ -55,6 +61,23 @@ class ForeignLevelsTest(unittest.TestCase):
             for m in side["matches"]:
                 self.assertLess(m["entry"], m["exit"])
                 self.assertTrue(m["price"] > m["exitPrice"] if side is short else m["price"] < m["exitPrice"])
+
+    def test_newest_reduction_claims_nearest_earlier_lots_on_both_sides(self):
+        rows = list(reversed(self.rows))
+        for row in rows:
+            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
+        for row, (high, low, delta) in zip(rows[-5:], [
+            (130, 70, 5), (120, 80, 7), (110, 90, -8), (100, 100, -4), (150, 60, 2),
+        ]):
+            row.update(futuresHigh=high, futuresLow=low, foreignFuturesSellDay=delta, foreignFuturesBuyDay=delta)
+        view = levels.build_foreign_levels(rows, DATE)
+        self.assertEqual(view, levels.build_foreign_levels(self.rows, DATE))
+        first, second, older_exit, latest_exit, today = [r["date"] for r in rows[-5:]]
+        for side in (view["short"], view["long"]):
+            self.assertEqual([(m["exit"], m["entry"], m["qty"]) for m in side["matches"]],
+                             [(latest_exit, second, 4), (older_exit, second, 3), (older_exit, first, 5)])
+            self.assertEqual(side["remaining"], 2)
+            self.assertEqual([level["dates"] for level in side["levels"]], [[today]])
 
     def test_profit_only_no_forward_matching_and_group_same_price_after_matching(self):
         rows = list(reversed(self.rows))
@@ -84,9 +107,9 @@ class ForeignLevelsTest(unittest.TestCase):
         self.report["meta"]["date"] = NEXT
         self.rows.insert(0, dict(before[0], date=NEXT, foreignFuturesSellDay=12, foreignFuturesBuyDay=0))
         view = levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]
-        self.assertEqual((view["start"], view["short"]["remaining"]), ("2026/11/10", 9076))
+        self.assertEqual((view["start"], view["short"]["remaining"]), ("2026/11/10", 11401))
         self.rows[0]["foreignFuturesSellDay"] = 13
-        self.assertEqual(levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]["short"]["remaining"], 9077)
+        self.assertEqual(levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]["short"]["remaining"], 11402)
         self.assertNotIn("foreignLevels", self.report["changeOverview"])
         self.assertEqual(self.rows[1:], before)
 

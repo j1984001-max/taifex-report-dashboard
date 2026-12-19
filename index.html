@@ -1176,10 +1176,10 @@
             };
             return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}">
                 <h4>外資期貨剩餘口數推估</h4>
-                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 30 個營業日 · 僅獲利平倉假設</div>
+                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日 · 最新減碼優先</div>
                 <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
                 <footer>
-                    空方用高點，降價才沖；多方用低點，漲價才沖。減碼優先沖最近符合條件的加碼，無法配對的部分不扣抵。<br>
+                    從最新減碼往前，先扣最近且符合獲利條件的加碼。空方高點降低才沖，多方低點升高才沖，未配對的減碼不扣抵。<br>
                     依外資單日增減推估，跨月不重置，不含期初部位與交易成本。價位並非實際成交價，剩餘口數不代表實際持倉。
                     ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
                 </footer>
