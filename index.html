@@ -60,9 +60,21 @@
             overflow-wrap: anywhere; text-align: right;
         }
         .levels-side th { font-size: 13px; }
-        .levels-side :is(th,td):first-child { text-align: left; font-weight: 750; width: 18%; }
-        .levels-side :is(th,td):nth-child(2) { text-align: left; width: 17%; color: var(--muted); }
-        .levels-side :is(th,td):last-child { width: 31%; }
+        .levels-side :is(th,td):first-child { text-align: left; font-weight: 750; width: 20%; }
+        .levels-side :is(th,td):nth-child(2) { text-align: left; width: 13%; color: var(--muted); }
+        .levels-side :is(th,td):nth-child(5) { width: 17%; }
+        .levels-side :is(th,td):last-child { width: 25%; }
+        .levels-side .levels-current { background: #fff6d9; box-shadow: inset 4px 0 #e9a208; }
+        .dark .levels-side .levels-current { background: #463717; }
+        .levels-side .levels-current td:first-child { padding-left: 10px; }
+        .levels-today { display: inline-block; margin-left: 5px; padding: 2px 4px; font-size: 11px;
+            font-weight: 800; color: #653400; background: #ffdc80; border-radius: 3px; white-space: nowrap; }
+        .levels-change { font-weight: 800; font-size: 16px; }
+        .levels-change.num-neg { color: #057048; }
+        .dark .levels-change.num-neg { color: #6ee7b7; }
+        .dark .levels-change.num-pos { color: #fda4af; }
+        .levels-empty { color: var(--muted); }
+        .levels-price-date { display: none; }
         .levels-size { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
         .levels-size strong { min-width: 5.5ch; color: var(--accent); font-size: 16px; }
         .levels-size i { flex: 1; height: 8px; background: var(--line); }
@@ -74,11 +86,18 @@
         .levels-match { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between;
             padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
         @container (max-width: 940px) { .levels-grid { grid-template-columns: minmax(0, 1fr); } }
-        @container (max-width: 420px) {
+        @container (max-width: 490px) {
             .foreign-levels h4 { font-size: 19px; }
             .levels-side table, .levels-side th { font-size: 12px; }
             .levels-side th, .levels-side td { padding: 8px 2px; }
-            .levels-side :is(th,td):last-child { width: 24%; }
+            .levels-side :is(th,td):first-child { width: 21%; }
+            .levels-side :is(th,td):nth-child(2) { display: none; }
+            .levels-side :is(th,td):nth-child(5) { width: 22%; }
+            .levels-side :is(th,td):last-child { width: 21%; }
+            .levels-side .levels-current td:first-child { padding-left: 6px; }
+            .levels-today { display: block; width: fit-content; margin: 2px 0 0; }
+            .levels-price-date { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+            .levels-change { font-size: 13px; }
             .levels-size { display: block; }
             .levels-size strong { font-size: 13px; }
             .levels-size i { display: block; height: 4px; margin-top: 3px; }
@@ -1114,20 +1133,40 @@
                 const unpaired = -data.dayChange - today.reduce((sum, m) => sum + m.qty, 0);
                 const parts = today.map(m => `${formatNumber(m.price)} 點沖 ${formatNumber(m.qty)} 口`);
                 if (unpaired > 0) parts.push(`未配對 ${formatNumber(unpaired)} 口`);
+                // A reduction may happen at a price with no open lot. Keep this marker out of totals.
+                const rows = [...data.levels];
+                if (!rows.some(level => level.price === data.dayPrice)) {
+                    rows.push({ price: data.dayPrice, dates: [], remaining: 0 });
+                }
+                rows.sort((a, b) => b.price - a.price);
+                const renderLevel = level => {
+                    const current = level.price === data.dayPrice;
+                    const dates = level.dates.map(md).join("<br>");
+                    const change = data.dayChange === 0 ? "0" : formatSigned(data.dayChange);
+                    const direction = data.dayChange === 0 ? "" : signedClass(data.dayChange);
+                    const blank = '<span class="levels-empty">－</span>';
+                    return `<tr class="${current ? "levels-current" : ""}" data-price="${level.price}">
+                        <td>${formatNumber(level.price)}${current ? '<span class="levels-today">當日</span>' : ""}
+                            <span class="levels-price-date">${dates}</span></td>
+                        <td>${dates || blank}</td>
+                        <td>${level.remaining ? formatNumber(level.added) : blank}</td>
+                        <td>${level.remaining ? formatNumber(level.added - level.remaining) : blank}</td>
+                        <td>${current ? `<span class="levels-change ${direction}">${change}</span>` : blank}</td>
+                        <td><div class="levels-size">
+                            ${level.remaining ? `<i aria-hidden="true"><b style="width:${100 * level.remaining / maxQty}%"></b></i>` : ""}
+                            <strong>${formatNumber(level.remaining)}</strong>
+                        </div></td>
+                    </tr>`;
+                };
                 return `<div class="levels-side ${key}">
                     <header><h5>${name}</h5>
-                        <span>${data.levels.length} 檔 · 推估剩餘 <strong>${formatNumber(data.remaining)}</strong> 口</span>
+                        <span>剩餘 ${data.levels.length} 檔 · 推估 <strong>${formatNumber(data.remaining)}</strong> 口</span>
                     </header>
                     <table aria-label="${name}推估剩餘口數">
-                        <thead><tr><th>價位</th><th>加碼日</th><th>原增</th><th>已沖</th><th>剩餘口數</th></tr></thead>
-                        <tbody>${data.levels.map(l => `<tr>
-                            <td>${formatNumber(l.price)}</td><td>${l.dates.map(md).join("<br>")}</td>
-                            <td>${formatNumber(l.added)}</td><td>${formatNumber(l.added - l.remaining)}</td>
-                            <td><div class="levels-size"><i aria-hidden="true"><b style="width:${100 * l.remaining / maxQty}%"></b></i>
-                                <strong>${formatNumber(l.remaining)}</strong></div></td>
-                        </tr>`).join("") || '<tr><td colspan="5">區間內沒有剩餘口數</td></tr>'}</tbody>
+                        <thead><tr><th>價位<span class="levels-price-date">加碼日</span></th><th>加碼日</th><th>原增</th><th>已沖</th><th>當日增減</th><th>剩餘口數</th></tr></thead>
+                        <tbody>${rows.map(renderLevel).join("")}</tbody>
                     </table>
-                    <div class="levels-day">${md(view.date)}　${formatNumber(data.dayPrice)} 點　${formatSigned(data.dayChange)} 口${parts.length ? "：" + parts.join("、") : ""}</div>
+                    <div class="levels-day">${md(view.date)}　${formatNumber(data.dayPrice)} 點　${data.dayChange === 0 ? "無增減" : formatSigned(data.dayChange) + " 口"}${parts.length ? "：" + parts.join("、") : ""}</div>
                     <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 已沖 ${formatNumber(data.closed)} · 未配對減碼 ${formatNumber(data.unmatched)} 口</div>
                     ${data.matches.length ? `<details><summary>查看 ${data.matches.length} 筆減碼配對</summary>
                         ${data.matches.map(m => `<div class="levels-match">
