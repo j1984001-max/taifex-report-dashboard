@@ -19,6 +19,7 @@ from email.message import EmailMessage
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from foreign_levels import levels_delivery_complete, with_foreign_levels
 from server import (
     Handler,
     PUBLIC_BASE_URL,
@@ -161,6 +162,42 @@ def send_weekly_screenshot(report: dict, state: dict, token: str, chat_id: str, 
     save_delivery_state(report_date, state)
     publish_snapshot(report_date)
     return result
+
+
+def send_followup_charts(report: dict, state: dict, token: str, chat_id: str) -> list[dict]:
+    """Reuse the weekly browser session but persist separate receipts for retries."""
+    date = report["meta"]["date"]
+    weekly = bool(report["changeOverview"].get("weeklyQuickView")) and not weekly_delivery_complete(state)
+    levels = not levels_delivery_complete(state, date)
+    if not weekly and not levels:
+        return []
+    weekly_ready, reason = weekly_view_is_ready(report) if weekly else (False, "")
+    shots = capture_report_screenshots(date, report=report, include_high_low=False, include_detail_sections=False,
+                                       include_weekly=weekly_ready, include_foreign_levels=levels)
+    results = []
+    if weekly_ready:
+        result = send_weekly_screenshot(report, state, token, chat_id, image=shots.get("weekly_quick_view"))
+        if result:
+            results.append(result)
+    if levels:
+        image = shots.get("foreign_levels")
+        if not image:
+            raise RuntimeError("外資價位資料不完整或截圖失敗，未記錄送達")
+        response = send_telegram_document(
+            token, chat_id, caption=f"外資期貨剩餘口數推估（{date}）｜30 日獲利平倉假設，非實際持倉",
+            filename=f"foreign-levels-{date.replace('/', '-')}.png", data=image,
+        )
+        message_id = response.get("result", {}).get("message_id")
+        if type(message_id) is not int or message_id <= 0:
+            raise RuntimeError("外資價位圖未取得有效送達編號")
+        state.update(date=date, foreignLevelsTelegram=True, foreignLevelsTelegramMessageId=message_id,
+                     foreignLevelsTelegramDeliveredAt=datetime.now(TW_TZ).isoformat(timespec="seconds"))
+        save_delivery_state(date, state)
+        publish_snapshot(date)
+        results.append(response)
+    if weekly and not weekly_ready:
+        raise RuntimeError(reason)
+    return results
 
 
 def send_high_low_bundle(report: dict, state: dict, token: str, chat_id: str, messages: list[str], *, force: bool = False) -> list[dict]:
@@ -426,6 +463,7 @@ def capture_report_screenshots(
     include_high_low: bool = True,
     include_detail_sections: bool = True,
     include_weekly: bool = False,
+    include_foreign_levels: bool = False,
 ) -> dict[str, bytes]:
     try:
         from playwright.sync_api import sync_playwright  # type: ignore
@@ -438,6 +476,8 @@ def capture_report_screenshots(
     local_base_url = f"http://127.0.0.1:{local_server.server_port}"
     url = f"{local_base_url}/?date={urllib.parse.quote(report_date)}"
     if report:
+        if include_foreign_levels:
+            report = with_foreign_levels(report)
         save_cached_report(cache_key(report_date, url), report)
     screenshots: dict[str, bytes] = {}
 
@@ -473,7 +513,8 @@ def capture_report_screenshots(
                             if summary_heading.count() > 0:
                                 summary_panel = summary_heading.locator("xpath=..").first
                                 screenshots["high_low_summary"] = summary_panel.screenshot(type="png")
-                            screenshots["high_low"] = high_low_block.screenshot(type="png")
+                            if not screenshots.get("high_low_cards"):
+                                screenshots["high_low"] = high_low_block.screenshot(type="png")
 
                     if include_detail_sections:
                         page.locator("h2", has_text="C. 大額交易人未沖銷詳細版").first.wait_for(timeout=60_000)
@@ -515,6 +556,15 @@ def capture_report_screenshots(
                         weekly_panel = page.locator("#weeklyQuickView")
                         weekly_panel.wait_for(timeout=30_000)
                         screenshots["weekly_quick_view"] = weekly_panel.screenshot(type="png")
+                    if include_foreign_levels:
+                        # A levels-only retry has no earlier screenshot to wait for the async report.
+                        page.locator("#foreignLevels, #foreignLevelsError").first.wait_for(timeout=15_000)
+                        panel = page.locator("#foreignLevels")
+                        if panel.count() and panel.get_attribute("data-date") == report_date:
+                            panel.evaluate("node => node.classList.add('is-capture')")
+                            screenshots["foreign_levels"] = panel.screenshot(type="png")
+                        else:
+                            print("外資價位圖缺少完整 30 日資料或日期不符", flush=True)
                     break
                 except Exception as exc:  # noqa: BLE001
                     print(json.dumps({
@@ -985,7 +1035,8 @@ def resume_fast_report(expected_date: str) -> dict | None:
     state = load_delivery_state(expected_date)
     if not isinstance(state, dict) or (state and state.get("date") != expected_date):
         return None
-    if high_low_delivery_complete(state) and weekly_delivery_complete(state):
+    if (high_low_delivery_complete(state) and weekly_delivery_complete(state)
+            and levels_delivery_complete(state, expected_date)):
         return None
     items = state.get("highLowTelegramItems")
     partial = isinstance(items, dict) and any(
@@ -998,7 +1049,9 @@ def resume_fast_report(expected_date: str) -> dict | None:
         path, _ = snapshot_paths(expected_date)
         report = json.loads(path.read_text(encoding="utf-8"))
         ready, _ = report_is_ready(report, mode="minimal", expected_date=expected_date)
-        if ready and weekly_view_is_ready(report)[0]:
+        if (ready and weekly_view_is_ready(report)[0]
+                and (levels_delivery_complete(state, expected_date)
+                     or with_foreign_levels(report)["changeOverview"]["foreignLevels"].get("date") == expected_date)):
             return report
     except (OSError, ValueError, KeyError, AttributeError, IndexError, TypeError):
         pass
@@ -1006,15 +1059,15 @@ def resume_fast_report(expected_date: str) -> dict | None:
 
 
 def publish_option_details(expected_date: str) -> None:
-    """Finish today's published snapshot only after Telegram accepted all three images."""
+    """Finish today's published snapshot only after Telegram accepted the charts."""
     path, _ = snapshot_paths(expected_date)
     report = json.loads(path.read_text(encoding="utf-8"))
     if not report["meta"].get("optionDetailsPending"):
         return
     state = load_delivery_state(expected_date)
     if (state.get("date") != expected_date or not high_low_delivery_complete(state)
-            or not weekly_delivery_complete(state)):
-        raise RuntimeError("高低點或週契約回執不完整")
+            or not weekly_delivery_complete(state) or not levels_delivery_complete(state, expected_date)):
+        raise RuntimeError("高低點、週契約或外資價位回執不完整")
     with fast_fetch_attempt(expected_date, {}):
         complete_option_details(expected_date, report, fast_build=True)
     ready, reason = report_is_ready(report, mode="full", expected_date=expected_date)
@@ -1074,6 +1127,7 @@ def main() -> None:
                 existing_ready
                 and delivery_state.get("complete") is True
                 and high_low_delivery_complete(delivery_state)
+                and levels_delivery_complete(delivery_state, expected_date)
                 and (not existing_report.get("changeOverview", {}).get("weeklyQuickView") or weekly_delivery_complete(delivery_state))
             ):
                 print(json.dumps({
@@ -1161,10 +1215,7 @@ def main() -> None:
     results = send_high_low_bundle(report, delivery_state, token, args.chat_id, high_low_messages,
                                     force=args.force_high_low_resend)
 
-    # The original high-low bundle is persisted before the independent weekly send.
-    weekly_result = send_weekly_screenshot(report, delivery_state, token, args.chat_id)
-    if weekly_result:
-        results.append(weekly_result)
+    results.extend(send_followup_charts(report, delivery_state, token, args.chat_id))
 
     if args.high_low_only:
         print(json.dumps({
@@ -1247,6 +1298,7 @@ def main() -> None:
         delivery_state["email"] = True
     delivery_state["complete"] = bool(
         high_low_delivery_complete(delivery_state)
+        and levels_delivery_complete(delivery_state, expected_date)
         and (not report.get("changeOverview", {}).get("weeklyQuickView") or weekly_delivery_complete(delivery_state))
         and delivery_state.get("detailTelegram") is True
         and delivery_state.get("email") is True

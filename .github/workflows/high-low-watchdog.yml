@@ -4,7 +4,7 @@ on:
   schedule:
     # Asia/Taipei: 15:34, 16:04, 16:34, 17:04, 17:34.
     # If the fast push schedule or external trigger misses, this checks delivery
-    # state and dispatches the fast workflow unless all three Telegram items are proven delivered.
+    # state and dispatches the fast workflow for missing Telegram items.
     - cron: "34 7 * * 1-5"
     - cron: "4,34 8 * * 1-5"
     - cron: "4,34 9 * * 1-5"
@@ -30,6 +30,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             taifex_calendar.py
+            foreign_levels.py
           sparse-checkout-cone-mode: false
       - name: Check and dispatch high-low push
         env:

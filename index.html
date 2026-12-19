@@ -31,6 +31,58 @@
         .weekly-quick-view footer { margin-top: 12px; font-size: 12px; line-height: 1.8; color: #64748b; }
         .dark .weekly-quick-meta, .dark .weekly-quick-view footer { color: #94a3b8; }
         @media (max-width: 1000px) { .weekly-quick-groups { grid-template-columns: 1fr; } }
+        .foreign-levels {
+            --line: #dbe3ed; --muted: #53647b; --paper: #fff;
+            margin: 26px 0 0; border-top: 2px solid #273951; padding: 18px 0;
+            color: #182940; background: var(--paper); font-variant-numeric: tabular-nums;
+            letter-spacing: 0; container-type: inline-size;
+        }
+        .dark .foreign-levels { --line: #37465b; --muted: #b9c7d8; --paper: #0f172a; color: #f1f5f9; }
+        .foreign-levels.is-capture { width: 580px; padding: 22px 24px; box-sizing: border-box; }
+        .foreign-levels.is-capture details { display: none; }
+        .foreign-levels h4 { font-size: 22px; font-weight: 850; line-height: 1.35; }
+        .foreign-levels .levels-period { font-size: 14px; margin: 6px 0 12px; color: var(--muted); }
+        .levels-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+        .levels-side { --accent: #ba2944; --bar: #e04b66; min-width: 0; }
+        .levels-side.long { --accent: #047565; --bar: #099c82; }
+        .dark .levels-side { --accent: #fda4af; }
+        .dark .levels-side.long { --accent: #5eead4; }
+        .levels-side header {
+            display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+            gap: 2px 12px; padding: 6px 0; border-top: 2px solid var(--bar); color: var(--accent);
+        }
+        .levels-side h5 { font-weight: 800; font-size: 18px; }
+        .levels-side header strong { font-size: 24px; }
+        .levels-side header span { font-size: 14px; font-weight: 700; }
+        .levels-side table { font-size: 15px; table-layout: fixed; }
+        .levels-side th, .levels-side td {
+            padding: 9px 6px; vertical-align: middle; border-color: var(--line); line-height: 1.35;
+            overflow-wrap: anywhere; text-align: right;
+        }
+        .levels-side th { font-size: 13px; }
+        .levels-side :is(th,td):first-child { text-align: left; font-weight: 750; width: 18%; }
+        .levels-side :is(th,td):nth-child(2) { text-align: left; width: 17%; color: var(--muted); }
+        .levels-side :is(th,td):last-child { width: 31%; }
+        .levels-size { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+        .levels-size strong { min-width: 5.5ch; color: var(--accent); font-size: 16px; }
+        .levels-size i { flex: 1; height: 8px; background: var(--line); }
+        .levels-size b { display: block; height: 100%; min-width: 1px; background: var(--bar); }
+        .levels-day { margin-top: 9px; font-size: 14px; font-weight: 700; line-height: 1.6; }
+        .levels-total, .foreign-levels footer { font-size: 13px; line-height: 1.7; color: var(--muted); }
+        .foreign-levels footer { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+        .foreign-levels summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-top: 8px; font-weight: 700; }
+        .levels-match { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between;
+            padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+        @container (max-width: 940px) { .levels-grid { grid-template-columns: minmax(0, 1fr); } }
+        @container (max-width: 420px) {
+            .foreign-levels h4 { font-size: 19px; }
+            .levels-side table, .levels-side th { font-size: 12px; }
+            .levels-side th, .levels-side td { padding: 8px 2px; }
+            .levels-side :is(th,td):last-child { width: 24%; }
+            .levels-size { display: block; }
+            .levels-size strong { font-size: 13px; }
+            .levels-size i { display: block; height: 4px; margin-top: 3px; }
+        }
         /* WantGoo-style tables (C/D) */
         .wantgoo-table {
             border-collapse: separate;
@@ -1051,6 +1103,50 @@
             `;
         }
 
+        function renderForeignLevels(view, audit) {
+            if (!view) return "";
+            if (view.error) return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error)}</p>`;
+            const maxQty = Math.max(1, ...[...view.short.levels, ...view.long.levels].map(l => l.remaining));
+            const md = date => escapeHtml(date.slice(5));
+            const side = (key, name) => {
+                const data = view[key];
+                const today = data.matches.filter(m => m.exit === view.date);
+                const unpaired = -data.dayChange - today.reduce((sum, m) => sum + m.qty, 0);
+                const parts = today.map(m => `${formatNumber(m.price)} 點沖 ${formatNumber(m.qty)} 口`);
+                if (unpaired > 0) parts.push(`未配對 ${formatNumber(unpaired)} 口`);
+                return `<div class="levels-side ${key}">
+                    <header><h5>${name}</h5>
+                        <span>${data.levels.length} 檔 · 推估剩餘 <strong>${formatNumber(data.remaining)}</strong> 口</span>
+                    </header>
+                    <table aria-label="${name}推估剩餘口數">
+                        <thead><tr><th>價位</th><th>加碼日</th><th>原增</th><th>已沖</th><th>剩餘口數</th></tr></thead>
+                        <tbody>${data.levels.map(l => `<tr>
+                            <td>${formatNumber(l.price)}</td><td>${l.dates.map(md).join("<br>")}</td>
+                            <td>${formatNumber(l.added)}</td><td>${formatNumber(l.added - l.remaining)}</td>
+                            <td><div class="levels-size"><i aria-hidden="true"><b style="width:${100 * l.remaining / maxQty}%"></b></i>
+                                <strong>${formatNumber(l.remaining)}</strong></div></td>
+                        </tr>`).join("") || '<tr><td colspan="5">區間內沒有剩餘口數</td></tr>'}</tbody>
+                    </table>
+                    <div class="levels-day">${md(view.date)}　${formatNumber(data.dayPrice)} 點　${formatSigned(data.dayChange)} 口${parts.length ? "：" + parts.join("、") : ""}</div>
+                    <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 已沖 ${formatNumber(data.closed)} · 未配對減碼 ${formatNumber(data.unmatched)} 口</div>
+                    ${data.matches.length ? `<details><summary>查看 ${data.matches.length} 筆減碼配對</summary>
+                        ${data.matches.map(m => `<div class="levels-match">
+                            <span>${md(m.entry)}　${formatNumber(m.price)} 點 → ${md(m.exit)}　${formatNumber(m.exitPrice)} 點</span>
+                            <b>沖 ${formatNumber(m.qty)} 口</b></div>`).join("")}</details>` : ""}
+                </div>`;
+            };
+            return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}">
+                <h4>外資期貨剩餘口數推估</h4>
+                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 30 個營業日 · 僅獲利平倉假設</div>
+                <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
+                <footer>
+                    空方用高點，降價才沖；多方用低點，漲價才沖。減碼優先沖最近符合條件的加碼，無法配對的部分不扣抵。<br>
+                    依外資單日增減推估，跨月不重置，不含期初部位與交易成本。價位並非實際成交價，剩餘口數不代表實際持倉。
+                    ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
+                </footer>
+            </div>`;
+        }
+
         function renderWeeklyQuickView(view, audit = null) {
             if (!view || !view.groups || !view.groups.length) return "";
             return `
@@ -1218,6 +1314,7 @@
                 ` : ""}
                 ${renderWeeklyQuickView(section.weeklyQuickView, meta.wantgooReconciliation)}
                 ${section.highLowAlignmentRows && section.highLowAlignmentRows.length ? renderHighLowAlignmentTable(section.highLowAlignmentRows, section.highLowAlignmentSummaryRows || [], meta.wantgooReconciliation) : ""}
+                ${renderForeignLevels(section.foreignLevels, meta.wantgooReconciliation)}
                 ${section.futuresOverviewHighlights && section.futuresOverviewHighlights.length ? renderBullets("期貨差異變動速覽", section.futuresOverviewHighlights) : ""}
                 ${section.largeTraderOverviewHighlights && section.largeTraderOverviewHighlights.length ? renderBullets("大額交易人前五大 / 前十大", section.largeTraderOverviewHighlights) : ""}
                 ${section.optionOverviewHighlights && section.optionOverviewHighlights.length ? renderBullets("選擇權分契約速覽", section.optionOverviewHighlights) : ""}

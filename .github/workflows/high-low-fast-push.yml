@@ -61,6 +61,7 @@ jobs:
           from pathlib import Path
           from zoneinfo import ZoneInfo
           from taifex_calendar import is_business_day
+          from foreign_levels import levels_delivery_complete
 
           now = datetime.now(ZoneInfo("Asia/Taipei"))
           today = now.strftime("%Y/%m/%d")
@@ -81,6 +82,7 @@ jobs:
           done = bool(
               delivery
               and delivery.get("date") == expected
+              and levels_delivery_complete(delivery, expected)
               and delivery.get("highLowTelegram") is True
               and isinstance(message_ids, list)
               and len(message_ids) >= 3
@@ -173,6 +175,7 @@ jobs:
           import json
           import os
           import subprocess
+          from foreign_levels import levels_delivery_complete
 
           expected = os.environ["TARGET_REPORT_DATE"]
           slug = expected.replace("/", "-")
@@ -213,6 +216,8 @@ jobs:
           )
           if not delivery_complete:
               raise SystemExit(f"high-low delivery incomplete: {delivery}")
+          if not levels_delivery_complete(delivery, expected):
+              raise SystemExit(f"foreign levels delivery incomplete: {expected}")
           if snapshot.get("changeOverview", {}).get("weeklyQuickView"):
               weekly_id = delivery.get("weeklyTelegramMessageId")
               if delivery.get("weeklyTelegram") is not True or type(weekly_id) is not int or weekly_id <= 0:
@@ -220,6 +225,7 @@ jobs:
 
           print(json.dumps({
               "verifiedHighLowDelivery": expected,
+              "foreignLevelsMessageId": delivery.get("foreignLevelsTelegramMessageId"),
               "telegramMessageIds": message_ids,
               "updatedAt": delivery.get("updatedAt"),
           }, ensure_ascii=False))
@@ -263,6 +269,7 @@ jobs:
           import urllib.parse
           import urllib.request
           from datetime import datetime, time
+          from foreign_levels import levels_delivery_complete
           from zoneinfo import ZoneInfo
 
           current = datetime.now(ZoneInfo("Asia/Taipei"))
@@ -290,6 +297,7 @@ jobs:
           delivery_complete = bool(
               delivery
               and delivery.get("date") == expected
+              and levels_delivery_complete(delivery, expected)
               and delivery.get("highLowTelegram") is True
               and isinstance(message_ids, list)
               and len(message_ids) >= 3

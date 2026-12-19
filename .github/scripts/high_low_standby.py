@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from taifex_calendar import is_business_day
+from foreign_levels import levels_delivery_complete
 
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "j1984001-max/taifex-report-dashboard")
@@ -94,7 +95,7 @@ def delivery_is_complete(report_date: str) -> bool:
         and payload.get("highLowTelegramItemCount") == len(message_ids)
         and all(type(message_id) is int and message_id > 0 for message_id in message_ids)
     )
-    if not core_complete:
+    if not core_complete or not levels_delivery_complete(payload, report_date):
         return False
     if (payload.get("weeklyTelegram") is True and type(payload.get("weeklyTelegramMessageId")) is int
             and payload["weeklyTelegramMessageId"] > 0):
@@ -232,7 +233,7 @@ def run_release_watch(token: str, report_date: str, now: datetime) -> None:
                 time.sleep(15)
                 continue
             # The sender has its own date and readiness gates. Start it at
-            # release without running the same four official reads twice.
+            # release without running the same official reads twice.
             if last_dispatch is None:
                 if datetime.now(TAIPEI) < deadline:
                     dispatch_fast_push(token, report_date, "github-standby-release")

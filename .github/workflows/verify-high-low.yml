@@ -6,6 +6,7 @@ on:
     paths:
       - "server.py"
       - "taifex_calendar.py"
+      - "foreign_levels.py"
       - "send_daily_push.py"
       - "wantgoo_reconcile.py"
       - "index.html"
@@ -59,7 +60,7 @@ jobs:
         run: |
           pip install playwright==1.59.0
           python3 -m playwright install --with-deps chromium
-      - name: Verify official current data and all three screenshots
+      - name: Verify official current data and all four screenshots
         if: inputs.live == true
         env:
           DEFER_OPTION_DETAILS: "1"

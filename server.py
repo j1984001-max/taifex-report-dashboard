@@ -25,6 +25,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
+from foreign_levels import with_foreign_levels
 from taifex_calendar import is_business_day
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -5678,7 +5679,7 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 report_url = f"{scheme}://{host}/{report_query}"
             payload, _ = cached_report(report_date, report_url, revalidate_snapshot=force_refresh)
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(with_foreign_levels(payload), ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store" if not report_date or force_refresh else report_cache_control(payload))

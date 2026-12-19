@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 import server
+from foreign_levels import FIRST_DELIVERY
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://www.wantgoo.com"
@@ -514,8 +515,19 @@ def load_audit(date: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+def notification_items(audit: dict) -> list[str]:
+    if audit.get("status") == "matched":
+        return ["text"]
+    required = ["text", "high_low_cards", "high_low_summary", "weekly_quick_view"]
+    relevant = {"futureInstitutions.外資.dayChangeOiLongQty", "futureInstitutions.外資.dayChangeOiShortQty"}
+    if audit.get("date", "") >= FIRST_DELIVERY and any(
+            item.get("field") in relevant for item in audit.get("differences", [])):
+        required.append("foreign_levels")
+    return required
+
+
 def audit_delivery_complete(audit: dict, date: str) -> bool:
-    required = ["text"] if audit.get("status") == "matched" else ["text", "high_low_cards", "high_low_summary", "weekly_quick_view"]
+    required = notification_items(audit)
     notification = audit.get("notification") or {}
     items = notification.get("items") or {}
     return bool(audit.get("date") == date and audit.get("status") in {"matched", "corrected"}
@@ -589,17 +601,20 @@ def notify_result(report: dict, audit: dict, previous: dict) -> None:
 
     if "text" not in items:
         record("text", send_telegram_message(token, chat_id, text))
-    required = ["text"]
+    required = notification_items(audit)
     if differences:
-        required += ["high_low_cards", "high_low_summary", "weekly_quick_view"]
         if any(key not in items for key in required[1:]):
-            shots = capture_report_screenshots(date, report=report, include_detail_sections=False, include_weekly=True)
+            shots = capture_report_screenshots(date, report=report, include_detail_sections=False, include_weekly=True,
+                                                include_foreign_levels="foreign_levels" in required)
             for key in required[1:]:
                 if key in items:
                     continue
                 if not shots.get(key):
                     raise RuntimeError(f"玩股網更正圖未完成：{key}")
-                record(key, send_telegram_document(token, chat_id, caption=f"{date} 玩股網核對更正版",
+                caption = f"{date} 玩股網核對更正版"
+                if key == "foreign_levels":
+                    caption += "｜外資剩餘口數推估，非實際持倉"
+                record(key, send_telegram_document(token, chat_id, caption=caption,
                                                    filename=f"wantgoo-{date.replace('/', '-')}-{key}.png", data=shots[key]))
     notification.update(complete=all(type(items.get(key)) is int and items[key] > 0 for key in required),
                         deliveredAt=datetime.now(server.TW_TZ).isoformat(timespec="seconds"))

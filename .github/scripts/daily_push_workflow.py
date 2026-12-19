@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from server import PUBLIC_BASE_URL, TW_TZ, is_business_day, latest_business_day
+from foreign_levels import levels_delivery_complete
 from send_daily_push import high_low_delivery_complete, load_delivery_state, report_is_ready, weekly_delivery_complete
 
 
@@ -35,9 +36,11 @@ def resolve_target(report_date: str | None = None, *, automatic: bool = False, n
                             and report_date == current.strftime("%Y/%m/%d"))
     delivery = load_delivery_state(report_date)
     reason = "ok" if run else "outside_same_day_delivery_window"
-    if automatic and run and not (delivery.get("date") == report_date and high_low_delivery_complete(delivery)):
+    if automatic and run and not (delivery.get("date") == report_date and high_low_delivery_complete(delivery)
+                                  and levels_delivery_complete(delivery, report_date)):
         run, reason = False, "awaiting_high_low_delivery"
-    complete = delivery.get("date") == report_date and delivery.get("complete") is True and high_low_delivery_complete(delivery)
+    complete = (delivery.get("date") == report_date and delivery.get("complete") is True
+                and high_low_delivery_complete(delivery) and levels_delivery_complete(delivery, report_date))
     if complete:
         try:
             report = json.loads((ROOT / "snapshots" / f"{report_date.replace('/', '-')}.json").read_text(encoding="utf-8"))
@@ -97,6 +100,8 @@ def verify_published(report_date: str) -> dict:
         raise RuntimeError(f"Published delivery record incomplete for {report_date}")
     if report.get("changeOverview", {}).get("weeklyQuickView") and not weekly_delivery_complete(delivery):
         raise RuntimeError(f"Published weekly delivery record incomplete for {report_date}")
+    if not levels_delivery_complete(delivery, report_date):
+        raise RuntimeError(f"Published foreign levels delivery record incomplete for {report_date}")
 
     site_warning = None
     try:

@@ -55,8 +55,9 @@ def main() -> None:
     build_seconds = round(time.monotonic() - started, 2)
     print(json.dumps({"date": report_date, "buildSeconds": build_seconds, "dataValidated": True}), flush=True)
 
-    screenshots = capture_report_screenshots(report_date, report=report, include_detail_sections=False, include_weekly=True)
-    required = ("high_low_cards", "high_low_summary", "weekly_quick_view")
+    screenshots = capture_report_screenshots(report_date, report=report, include_detail_sections=False,
+                                             include_weekly=True, include_foreign_levels=True)
+    required = ("high_low_cards", "high_low_summary", "weekly_quick_view", "foreign_levels")
     for key in required:
         data = screenshots.get(key)
         if not data:
