@@ -1,6 +1,11 @@
 import copy
 import json
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import foreign_levels as levels
@@ -17,6 +22,16 @@ class ForeignLevelsTest(unittest.TestCase):
     def setUp(self):
         self.report = json.loads(server.snapshot_paths(DATE)[0].read_text())
         self.rows = self.report["changeOverview"]["highLowAlignmentSummaryRows"]
+
+    def test_render_can_import_only_the_packaged_modules(self):
+        root = Path(server.__file__).parent
+        with tempfile.TemporaryDirectory() as tmp:
+            for line in (root / "Dockerfile").read_text().splitlines():
+                if line.startswith("COPY ") and line.endswith(" ./"):
+                    for name in line.split()[1:-1]:
+                        shutil.copy(root / name, tmp)
+            subprocess.run([sys.executable, "-c", "import server; import foreign_levels"],
+                           cwd=tmp, check=True, env={"PYTHONPATH": ""})
 
     def test_december_18_screenshot_and_december_10_split_exit(self):
         view = levels.build_foreign_levels(self.rows, DATE)

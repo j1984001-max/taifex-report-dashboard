@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "Dockerfile"
       - "server.py"
       - "taifex_calendar.py"
       - "foreign_levels.py"
