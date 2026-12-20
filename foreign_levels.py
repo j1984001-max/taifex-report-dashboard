@@ -18,6 +18,54 @@ def levels_delivery_complete(state: dict, date: str) -> bool:
             and type(message_id) is int and message_id > 0)
 
 
+def _intraday(rows: list[dict], lots: list[dict], *, short: bool, settlement: int) -> dict:
+    """A price touch is an opportunity, not evidence that more contracts closed."""
+    exit_key = "futuresLow" if short else "futuresHigh"
+    change_key = "foreignFuturesSellDay" if short else "foreignFuturesBuyDay"
+    direction = 1 if short else -1
+    today = rows[0]
+    contracts = {r["date"]: r.get("contract") for r in rows}
+    observations = []
+    for lot in sorted(lots, key=lambda item: item["price"], reverse=True):
+        if not lot["remaining"]:
+            continue
+        price, date = lot["price"], lot["date"]
+        # OHLC does not tell us which extreme happened first on the entry day.
+        touch = next((r for r in rows if r["date"] > date
+                      and direction * (price - r[exit_key]) >= 0), None)
+        if touch:
+            status = "today" if touch["date"] == today["date"] else "earlier"
+        else:
+            status = "new" if date == today["date"] else "untouched"
+        observations.append({
+            "date": date, "price": price, "remaining": lot["remaining"], "status": status,
+            "settlementPoints": direction * (price - settlement),
+            "touchDate": touch["date"] if touch else None,
+            "touchPrice": touch[exit_key] if touch else None,
+            "touchPoints": direction * (price - touch[exit_key]) if touch else None,
+            "crossMonth": bool(contracts[date] and today.get("contract") and contracts[date] != today["contract"]),
+        })
+
+    # Bound the most favourable entry price separately. In the lower-bound
+    # scenario every eligible reduction is spent on that level first.
+    extreme = None
+    if lots:
+        price = (max if short else min)(lot["price"] for lot in lots)
+        entries = [lot for lot in lots if lot["price"] == price]
+        dates = {lot["date"] for lot in entries}
+        minimum = 0
+        for row in reversed(rows):
+            if row["date"] in dates:
+                minimum += row[change_key]
+            elif row[change_key] < 0 and direction * (price - row[exit_key]) >= 0:
+                minimum = max(0, minimum + row[change_key])
+        extreme = {"price": price, "dates": sorted(dates), "minimum": minimum,
+                   "added": sum(lot["added"] for lot in entries),
+                   "remaining": sum(lot["remaining"] for lot in entries)}
+    return {"observations": observations, "extreme": extreme,
+            "watchQty": sum(o["remaining"] for o in observations if o["status"] == "untouched")}
+
+
 def _match_side(rows: list[dict], *, short: bool, settlement: int) -> dict:
     """Use the best possible intraday exit, then mark open lots to today's settlement."""
     price_key, change_key = (("futuresHigh", "foreignFuturesSellDay") if short
@@ -74,6 +122,7 @@ def _match_side(rows: list[dict], *, short: bool, settlement: int) -> dict:
     unresolved = sum(level["remaining"] for level in unresolved_levels)
     return {"levels": levels, "added": added, "closed": closed, "remaining": added - closed - unresolved,
             "unresolved": unresolved, "unresolvedLevels": unresolved_levels,
+            "intraday": _intraday(rows, lots, short=short, settlement=settlement),
             "unmatched": unmatched, "matches": matches, "dayChange": rows[0][change_key],
             "dayPrice": rows[0][price_key], "dayExitPrice": rows[0][exit_key]}
 

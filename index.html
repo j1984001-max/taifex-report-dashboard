@@ -85,6 +85,17 @@
         .foreign-levels summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-top: 8px; font-weight: 700; }
         .levels-match { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between;
             padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+        .levels-window { margin-top: 12px; border-top: 1px solid var(--line); }
+        .levels-window h6 { display: flex; flex-wrap: wrap; justify-content: space-between;
+            gap: 2px 8px; font-size: 14px; font-weight: 750; margin: 9px 0 5px; }
+        .levels-touch { display: grid; grid-template-columns: 1fr .8fr 1.65fr 1fr; align-items: center;
+            gap: 4px; text-align: right; padding: 6px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+        .levels-touch > :first-child { text-align: left; }
+        .levels-touch small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+        .levels-touch.labels { font-size: 12px; color: var(--muted); }
+        .levels-touch.today > :nth-child(3), .levels-touch.untouched strong { color: var(--accent); font-weight: 800; }
+        .levels-extreme { margin-top: 8px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+        .levels-extreme b { color: var(--accent); }
         @container (max-width: 940px) { .levels-grid { grid-template-columns: minmax(0, 1fr); } }
         @container (max-width: 490px) {
             .foreign-levels h4 { font-size: 19px; }
@@ -101,6 +112,8 @@
             .levels-size { display: block; }
             .levels-size strong { font-size: 13px; }
             .levels-size i { display: block; height: 4px; margin-top: 3px; }
+            .levels-touch { font-size: 12px; gap: 2px; }
+            .levels-touch small, .levels-touch.labels { font-size: 11px; }
         }
         /* WantGoo-style tables (C/D) */
         .wantgoo-table {
@@ -1127,6 +1140,31 @@
             if (view.error || !Number.isInteger(view.settlement)) return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error || "缺少當日結算價")}</p>`;
             const maxQty = Math.max(1, ...[...view.short.levels, ...view.long.levels].map(l => l.remaining));
             const md = date => escapeHtml(date.slice(5));
+            const intraday = (data, short) => {
+                if (!data.intraday) return "";
+                const {observations, watchQty, extreme} = data.intraday;
+                const priceLabel = short ? "低點" : "高點";
+                const row = o => {
+                    const hit = o.touchDate !== null;
+                    const when = o.status === "today" ? "當日" : hit ? md(o.touchDate) : "";
+                    const points = hit ? o.touchPoints : -o.settlementPoints;
+                    return `<div class="levels-touch ${o.status}" data-price="${o.price}">
+                        <b>${formatNumber(o.price)}<small>${md(o.date)}${o.crossMonth ? " 跨月" : ""}</small></b>
+                        <span>${formatNumber(o.remaining)}</span>
+                        <span>${hit ? when + "　" + formatNumber(o.touchPrice) : "未曾觸及"}</span>
+                        <strong>${hit ? (points ? "+" + formatNumber(points) : "打平") : (short ? "需跌 " : "需漲 ") + formatNumber(points)}</strong>
+                    </div>`;
+                };
+                const risk = observations.filter(o => o.settlementPoints < 0);
+                const retained = observations.filter(o => o.settlementPoints >= 0 && o.status !== "new");
+                const labels = `<div class="levels-touch labels"><span>加碼價</span><span>餘量</span><span>最近達標${priceLabel}</span><span>價差（點）</span></div>`;
+                return `<div class="levels-window">
+                    <h6>結算浮虧的盤中回本機會<span>未曾觸及 ${formatNumber(watchQty)} 口</span></h6>
+                    ${risk.length ? labels + risk.map(row).join("") : '<div class="levels-total">無結算浮虧餘量</div>'}
+                    ${extreme ? `<div class="levels-extreme">30 日${short ? "最高" : "最低"}加碼 <b>${formatNumber(extreme.price)}</b> 點 · 原增 ${formatNumber(extreme.added)} 口 · 倒推餘 ${formatNumber(extreme.remaining)} 口${extreme.minimum < extreme.added ? " · 單檔範圍 " + formatNumber(extreme.minimum) + " 至 " + formatNumber(extreme.added) + " 口" : ""}</div>` : ""}
+                    ${retained.length ? `<details><summary>查看結算不虧部位的盤中機會</summary>${labels}${retained.map(row).join("")}</details>` : ""}
+                </div>`;
+            };
             const side = (key, name) => {
                 const data = view[key];
                 const today = data.matches.filter(m => m.exit === view.date);
@@ -1170,6 +1208,7 @@
                     <div class="levels-day">${md(view.date)}　${data.dayChange === 0 ? "無增減" : formatSigned(data.dayChange) + " 口"}${today.length ? "　" + exitLabel + "價 " + formatNumber(data.dayExitPrice) + " 點" : ""}${parts.length ? "：" + parts.join("、") : ""}</div>
                     <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 減碼配對 ${formatNumber(data.closed)} · 續留 ${formatNumber(data.remaining)} · 另列 ${formatNumber(data.unresolved)} 口</div>
                     <div class="levels-total">未配對減碼 ${formatNumber(data.unmatched)} 口，不扣抵後續加碼。</div>
+                    ${intraday(data, key === "short")}
                     ${data.unresolvedLevels.length ? `<details><summary>另列 ${formatNumber(data.unresolved)} 口：按結算價虧損，無法確認出場</summary>
                         ${data.unresolvedLevels.map(l => `<div class="levels-match">
                             <span>${l.dates.map(md).join("、")}　${formatNumber(l.price)} 點</span>
@@ -1182,11 +1221,13 @@
             };
             return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}">
                 <h4>外資期貨剩餘口數推估</h4>
-                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日 · 近月結算 <strong>${formatNumber(view.settlement)}</strong> 點</div>
+                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日<br>
+                    當日高點 <strong>${formatNumber(view.short.dayPrice)}</strong> · 低點 <strong>${formatNumber(view.long.dayPrice)}</strong> · 近月結算 <strong>${formatNumber(view.settlement)}</strong></div>
                 <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
                 <footer>
-                    最新減碼先扣。假設空方在低點回補、多方在高點賣出，至少打平才配對。優先扣留到今日結算會虧的部位，同類先扣最近加碼。<br>
-                    續留只計結算時不虧的口數。帳面虧損且無法確認出場的餘量另列，不算平倉。跨月以近月價位推估，不含期初部位和交易成本，非實際持倉。
+                    最新減碼先扣，空方看低點、多方看高點。加碼次日起，打平才可配對，先扣結算浮虧、再按日期由近到遠。觸價不代表出場。<br>
+                    價差按最近達標日計；未觸及者列出從今日結算回本所需點數，非價格預測。單檔範圍是假設優先扣該檔至完全不扣，不能加總。<br>
+                    跨月以近月價位比較，未確認轉倉。未計成本，非實際持倉。
                     ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
                 </footer>
             </div>`;

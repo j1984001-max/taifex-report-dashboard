@@ -67,6 +67,55 @@ class ForeignLevelsTest(unittest.TestCase):
                 self.assertLess(m["entry"], m["exit"])
                 self.assertTrue(m["price"] >= m["exitPrice"] if side is short else m["price"] <= m["exitPrice"])
 
+    def test_intraday_recovery_is_not_a_second_exit(self):
+        view = levels.build_foreign_levels(self.rows, DATE, 38729)
+        short, long = view["short"]["intraday"], view["long"]["intraday"]
+        self.assertEqual((short["watchQty"], long["watchQty"]), (0, 0))
+        self.assertEqual(short["extreme"], {"price": 44824, "dates": ["2026/11/13"],
+                                            "added": 265, "minimum": 0, "remaining": 0})
+        shorts = {o["price"]: o for o in short["observations"]}
+        longs = {o["price"]: o for o in long["observations"]}
+        self.assertEqual(shorts[39667]["status"], "new")
+        self.assertIsNone(shorts[39667]["touchDate"])
+        for row, price, points, balance in ((shorts[38575], 38400, 175, 934), (longs[38847], 39667, 820, 370)):
+            self.assertLess(row["settlementPoints"], 0)
+            self.assertEqual((row["status"], row["touchDate"], row["touchPrice"], row["touchPoints"], row["remaining"]),
+                             ("today", DATE, price, points, balance))
+        self.assertFalse(shorts[38575]["crossMonth"])
+        self.assertTrue(longs[38847]["crossMonth"])
+        self.assertEqual((shorts[36786]["status"], shorts[36786]["touchDate"], shorts[36786]["touchPoints"],
+                          shorts[36786]["remaining"]), ("earlier", "2026/12/16", 1804, 247))
+        self.assertEqual(shorts[37673]["touchDate"], "2026/12/17")
+        for side in (view["short"], view["long"]):
+            self.assertEqual(sum(o["remaining"] for o in side["intraday"]["observations"]),
+                             side["remaining"] + side["unresolved"])
+
+    def test_untouched_then_flat_without_reduction_and_no_same_day_exit(self):
+        for side, direction in (("short", 1), ("long", -1)):
+            for row in self.rows:
+                row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresLow=100, futuresHigh=100)
+            entry = 100 - 10 * direction
+            self.rows[1].update(futuresLow=entry - 2, futuresHigh=entry + 2,
+                                foreignFuturesSellDay=5, foreignFuturesBuyDay=5)
+            data = levels.build_foreign_levels(self.rows, DATE, 100)[side]["intraday"]
+            obs = data["observations"][0]
+            self.assertEqual((obs["status"], obs["settlementPoints"], data["watchQty"]), ("untouched", -8, 5))
+            self.assertIsNone(obs["touchPrice"])
+            self.rows[0]["futuresLow" if side == "short" else "futuresHigh"] = obs["price"]
+            result = levels.build_foreign_levels(self.rows, DATE, 100)[side]
+            self.assertEqual((result["closed"], result["unresolved"], result["intraday"]["watchQty"]), (0, 5, 0))
+            self.assertEqual(result["intraday"]["observations"][0]["touchPoints"], 0)
+
+    def test_price_bound_cannot_apply_older_reductions_to_new_additions(self):
+        for row in self.rows:
+            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresHigh=110, futuresLow=90)
+        for row, change in zip(self.rows, (3, -8, 5, -30)):
+            row["foreignFuturesSellDay"] = change
+        view = levels.build_foreign_levels(self.rows, DATE, 100)
+        extreme = view["short"]["intraday"]["extreme"]
+        self.assertEqual((extreme["minimum"], extreme["remaining"], extreme["added"]), (3, 3, 8))
+        self.assertIsNone(view["long"]["intraday"]["extreme"])
+
     def test_newest_reduction_claims_nearest_earlier_lots_on_both_sides(self):
         rows = list(reversed(self.rows))
         for row in rows:
