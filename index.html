@@ -94,8 +94,6 @@
         .levels-touch small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
         .levels-touch.labels { font-size: 12px; color: var(--muted); }
         .levels-touch.today > :nth-child(3), .levels-touch.untouched strong { color: var(--accent); font-weight: 800; }
-        .levels-extreme { margin-top: 8px; font-size: 13px; line-height: 1.7; color: var(--muted); }
-        .levels-extreme b { color: var(--accent); }
         @container (max-width: 940px) { .levels-grid { grid-template-columns: minmax(0, 1fr); } }
         @container (max-width: 490px) {
             .foreign-levels h4 { font-size: 19px; }
@@ -1142,7 +1140,7 @@
             const md = date => escapeHtml(date.slice(5));
             const intraday = (data, short) => {
                 if (!data.intraday) return "";
-                const {observations, watchQty, extreme} = data.intraday;
+                const {observations, watchQty} = data.intraday;
                 const priceLabel = short ? "低點" : "高點";
                 const row = o => {
                     const hit = o.touchDate !== null;
@@ -1161,7 +1159,6 @@
                 return `<div class="levels-window">
                     <h6>結算浮虧的盤中回本機會<span>未曾觸及 ${formatNumber(watchQty)} 口</span></h6>
                     ${risk.length ? labels + risk.map(row).join("") : '<div class="levels-total">無結算浮虧餘量</div>'}
-                    ${extreme ? `<div class="levels-extreme">30 日${short ? "最高" : "最低"}加碼 <b>${formatNumber(extreme.price)}</b> 點 · 原增 ${formatNumber(extreme.added)} 口 · 倒推餘 ${formatNumber(extreme.remaining)} 口${extreme.minimum < extreme.added ? " · 單檔範圍 " + formatNumber(extreme.minimum) + " 至 " + formatNumber(extreme.added) + " 口" : ""}</div>` : ""}
                     ${retained.length ? `<details><summary>查看結算不虧部位的盤中機會</summary>${labels}${retained.map(row).join("")}</details>` : ""}
                 </div>`;
             };
@@ -1226,7 +1223,7 @@
                 <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
                 <footer>
                     最新減碼先扣，空方看低點、多方看高點。加碼次日起，打平才可配對，先扣結算浮虧、再按日期由近到遠。觸價不代表出場。<br>
-                    價差按最近達標日計；未觸及者列出從今日結算回本所需點數，非價格預測。單檔範圍是假設優先扣該檔至完全不扣，不能加總。<br>
+                    價差按最近達標日計；未觸及者列出從今日結算回本所需點數，非價格預測。<br>
                     跨月以近月價位比較，未確認轉倉。未計成本，非實際持倉。
                     ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
                 </footer>

@@ -21,7 +21,6 @@ def levels_delivery_complete(state: dict, date: str) -> bool:
 def _intraday(rows: list[dict], lots: list[dict], *, short: bool, settlement: int) -> dict:
     """A price touch is an opportunity, not evidence that more contracts closed."""
     exit_key = "futuresLow" if short else "futuresHigh"
-    change_key = "foreignFuturesSellDay" if short else "foreignFuturesBuyDay"
     direction = 1 if short else -1
     today = rows[0]
     contracts = {r["date"]: r.get("contract") for r in rows}
@@ -46,23 +45,7 @@ def _intraday(rows: list[dict], lots: list[dict], *, short: bool, settlement: in
             "crossMonth": bool(contracts[date] and today.get("contract") and contracts[date] != today["contract"]),
         })
 
-    # Bound the most favourable entry price separately. In the lower-bound
-    # scenario every eligible reduction is spent on that level first.
-    extreme = None
-    if lots:
-        price = (max if short else min)(lot["price"] for lot in lots)
-        entries = [lot for lot in lots if lot["price"] == price]
-        dates = {lot["date"] for lot in entries}
-        minimum = 0
-        for row in reversed(rows):
-            if row["date"] in dates:
-                minimum += row[change_key]
-            elif row[change_key] < 0 and direction * (price - row[exit_key]) >= 0:
-                minimum = max(0, minimum + row[change_key])
-        extreme = {"price": price, "dates": sorted(dates), "minimum": minimum,
-                   "added": sum(lot["added"] for lot in entries),
-                   "remaining": sum(lot["remaining"] for lot in entries)}
-    return {"observations": observations, "extreme": extreme,
+    return {"observations": observations,
             "watchQty": sum(o["remaining"] for o in observations if o["status"] == "untouched")}
 
 

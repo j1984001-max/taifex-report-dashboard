@@ -71,10 +71,10 @@ class ForeignLevelsTest(unittest.TestCase):
         view = levels.build_foreign_levels(self.rows, DATE, 38729)
         short, long = view["short"]["intraday"], view["long"]["intraday"]
         self.assertEqual((short["watchQty"], long["watchQty"]), (0, 0))
-        self.assertEqual(short["extreme"], {"price": 44824, "dates": ["2026/11/13"],
-                                            "added": 265, "minimum": 0, "remaining": 0})
         shorts = {o["price"]: o for o in short["observations"]}
         longs = {o["price"]: o for o in long["observations"]}
+        self.assertNotIn(44824, shorts)
+        self.assertNotIn(35563, longs)
         self.assertEqual(shorts[39667]["status"], "new")
         self.assertIsNone(shorts[39667]["touchDate"])
         for row, price, points, balance in ((shorts[38575], 38400, 175, 934), (longs[38847], 39667, 820, 370)):
@@ -106,15 +106,15 @@ class ForeignLevelsTest(unittest.TestCase):
             self.assertEqual((result["closed"], result["unresolved"], result["intraday"]["watchQty"]), (0, 5, 0))
             self.assertEqual(result["intraday"]["observations"][0]["touchPoints"], 0)
 
-    def test_price_bound_cannot_apply_older_reductions_to_new_additions(self):
+    def test_only_residual_lots_are_tracked_even_at_the_highest_and_lowest_prices(self):
         for row in self.rows:
             row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresHigh=110, futuresLow=90)
         for row, change in zip(self.rows, (3, -8, 5, -30)):
-            row["foreignFuturesSellDay"] = change
+            row.update(foreignFuturesSellDay=change, foreignFuturesBuyDay=change)
         view = levels.build_foreign_levels(self.rows, DATE, 100)
-        extreme = view["short"]["intraday"]["extreme"]
-        self.assertEqual((extreme["minimum"], extreme["remaining"], extreme["added"]), (3, 3, 8))
-        self.assertIsNone(view["long"]["intraday"]["extreme"])
+        for side in (view["short"], view["long"]):
+            self.assertEqual([(o["date"], o["remaining"]) for o in side["intraday"]["observations"]], [(DATE, 3)])
+            self.assertEqual((side["closed"], side["remaining"]), (5, 3))
 
     def test_newest_reduction_claims_nearest_earlier_lots_on_both_sides(self):
         rows = list(reversed(self.rows))
