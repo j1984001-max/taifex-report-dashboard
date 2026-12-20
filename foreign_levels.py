@@ -1,4 +1,6 @@
 """A rolling scenario based on daily changes, not a reconstruction of actual trades."""
+from __future__ import annotations
+
 from datetime import datetime, timedelta
 
 from taifex_calendar import is_business_day
@@ -16,19 +18,26 @@ def levels_delivery_complete(state: dict, date: str) -> bool:
             and type(message_id) is int and message_id > 0)
 
 
-def _match_side(rows: list[dict], *, short: bool) -> dict:
-    """Process exits newest first, then consume the closest eligible earlier entries."""
+def _match_side(rows: list[dict], *, short: bool, settlement: int) -> dict:
+    """Use the best possible intraday exit, then mark open lots to today's settlement."""
     price_key, change_key = (("futuresHigh", "foreignFuturesSellDay") if short
                              else ("futuresLow", "foreignFuturesBuyDay"))
-    # Both passes use the same descending session order and a fresh 30-day inventory.
+    exit_key = "futuresLow" if short else "futuresHigh"
+
+    def non_loss(entry: int, exit_price: int) -> bool:
+        return entry >= exit_price if short else entry <= exit_price
+
+    # Start each report with just the additions inside its 30-session window.
     lots = [
         {"date": row["date"], "price": row[price_key], "added": row[change_key], "remaining": row[change_key]}
         for row in rows if row[change_key] > 0
     ]
+    # Prefer closing lots that would lose at settlement. Stable sort keeps newest first within each group.
+    lots.sort(key=lambda lot: non_loss(lot["price"], settlement))
     matches = []
     unmatched = 0
     for row in rows:
-        price, change = row[price_key], row[change_key]
+        price, change = row[exit_key], row[change_key]
         if change >= 0:
             continue
         reduction = -change
@@ -37,8 +46,7 @@ def _match_side(rows: list[dict], *, short: bool) -> dict:
                 break
             if lot["date"] >= row["date"] or not lot["remaining"]:
                 continue
-            profitable = lot["price"] > price if short else lot["price"] < price
-            if not profitable:
+            if not non_loss(lot["price"], price):
                 continue
             qty = min(reduction, lot["remaining"])
             lot["remaining"] -= qty
@@ -55,15 +63,22 @@ def _match_side(rows: list[dict], *, short: bool) -> dict:
         level["dates"].append(lot["date"])
         level["added"] += lot["added"]
         level["remaining"] += lot["remaining"]
-    levels = [by_price[p] for p in sorted(by_price, reverse=True) if by_price[p]["remaining"]]
+    # A losing balance is not evidence of an exit. Keep it in a separate, auditable bucket.
+    levels, unresolved_levels = [], []
+    for price in sorted(by_price, reverse=True):
+        if by_price[price]["remaining"]:
+            target = levels if non_loss(price, settlement) else unresolved_levels
+            target.append(by_price[price])
     added = sum(lot["added"] for lot in lots)
     closed = sum(m["qty"] for m in matches)
-    return {"levels": levels, "added": added, "closed": closed, "remaining": added - closed,
+    unresolved = sum(level["remaining"] for level in unresolved_levels)
+    return {"levels": levels, "added": added, "closed": closed, "remaining": added - closed - unresolved,
+            "unresolved": unresolved, "unresolvedLevels": unresolved_levels,
             "unmatched": unmatched, "matches": matches, "dayChange": rows[0][change_key],
-            "dayPrice": rows[0][price_key]}
+            "dayPrice": rows[0][price_key], "dayExitPrice": rows[0][exit_key]}
 
 
-def build_foreign_levels(rows: list[dict], date: str) -> dict:
+def build_foreign_levels(rows: list[dict], date: str, settlement: int | None) -> dict:
     """Require the same 30 sessions as the table; never turn a missing field into zero."""
     if not isinstance(rows, list) or len(rows) < WINDOW:
         raise ValueError("高低點彙整表不足 30 個營業日")
@@ -79,8 +94,11 @@ def build_foreign_levels(rows: list[dict], date: str) -> dict:
         expected -= timedelta(days=1)
         while not is_business_day(expected):
             expected -= timedelta(days=1)
-    return {"date": date, "start": ordered[-1]["date"], "short": _match_side(ordered, short=True),
-            "long": _match_side(ordered, short=False)}
+    if type(settlement) is not int or not ordered[0]["futuresLow"] <= settlement <= ordered[0]["futuresHigh"]:
+        raise ValueError("缺少當日近月台指期結算價或結算價超出當日區間")
+    return {"date": date, "start": ordered[-1]["date"], "settlement": settlement,
+            "short": _match_side(ordered, short=True, settlement=settlement),
+            "long": _match_side(ordered, short=False, settlement=settlement)}
 
 
 def with_foreign_levels(report: dict) -> dict:
@@ -90,7 +108,11 @@ def with_foreign_levels(report: dict) -> dict:
     if not rows:
         return report
     try:
-        view = build_foreign_levels(rows, report["meta"]["date"])
+        meta = report["meta"]
+        date = meta["date"]
+        history = meta.get("txSettlementHistory")
+        point = history.get(date) if isinstance(history, dict) else None
+        view = build_foreign_levels(rows, date, point.get("settlement") if isinstance(point, dict) else None)
     except (KeyError, TypeError, ValueError) as exc:
         view = {"error": str(exc)}
     return {**report, "changeOverview": {**overview, "foreignLevels": view}}

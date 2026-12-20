@@ -1124,15 +1124,16 @@
 
         function renderForeignLevels(view, audit) {
             if (!view) return "";
-            if (view.error) return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error)}</p>`;
+            if (view.error || !Number.isInteger(view.settlement)) return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error || "缺少當日結算價")}</p>`;
             const maxQty = Math.max(1, ...[...view.short.levels, ...view.long.levels].map(l => l.remaining));
             const md = date => escapeHtml(date.slice(5));
             const side = (key, name) => {
                 const data = view[key];
                 const today = data.matches.filter(m => m.exit === view.date);
                 const unpaired = -data.dayChange - today.reduce((sum, m) => sum + m.qty, 0);
-                const parts = today.map(m => `${formatNumber(m.price)} 點沖 ${formatNumber(m.qty)} 口`);
+                const parts = today.map(m => `${formatNumber(m.price)} 點配對 ${formatNumber(m.qty)} 口`);
                 if (unpaired > 0) parts.push(`未配對 ${formatNumber(unpaired)} 口`);
+                const exitLabel = key === "short" ? "假設低點回補" : "假設高點賣出";
                 // A reduction may happen at a price with no open lot. Keep this marker out of totals.
                 const rows = [...data.levels];
                 if (!rows.some(level => level.price === data.dayPrice)) {
@@ -1160,14 +1161,19 @@
                 };
                 return `<div class="levels-side ${key}">
                     <header><h5>${name}</h5>
-                        <span>剩餘 ${data.levels.length} 檔 · 推估 <strong>${formatNumber(data.remaining)}</strong> 口</span>
+                        <span>不虧續留 ${data.levels.length} 檔 · 推估 <strong>${formatNumber(data.remaining)}</strong> 口</span>
                     </header>
                     <table aria-label="${name}推估剩餘口數">
-                        <thead><tr><th>價位<span class="levels-price-date">加碼日</span></th><th>加碼日</th><th>原增</th><th>已沖</th><th>當日增減</th><th>剩餘口數</th></tr></thead>
+                        <thead><tr><th>價位<span class="levels-price-date">加碼日</span></th><th>加碼日</th><th>原增</th><th>配對</th><th>當日增減</th><th>續留口數</th></tr></thead>
                         <tbody>${rows.map(renderLevel).join("")}</tbody>
                     </table>
-                    <div class="levels-day">${md(view.date)}　${formatNumber(data.dayPrice)} 點　${data.dayChange === 0 ? "無增減" : formatSigned(data.dayChange) + " 口"}${parts.length ? "：" + parts.join("、") : ""}</div>
-                    <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 已沖 ${formatNumber(data.closed)} · 未配對減碼 ${formatNumber(data.unmatched)} 口</div>
+                    <div class="levels-day">${md(view.date)}　${data.dayChange === 0 ? "無增減" : formatSigned(data.dayChange) + " 口"}${today.length ? "　" + exitLabel + "價 " + formatNumber(data.dayExitPrice) + " 點" : ""}${parts.length ? "：" + parts.join("、") : ""}</div>
+                    <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 減碼配對 ${formatNumber(data.closed)} · 續留 ${formatNumber(data.remaining)} · 另列 ${formatNumber(data.unresolved)} 口</div>
+                    <div class="levels-total">未配對減碼 ${formatNumber(data.unmatched)} 口，不扣抵後續加碼。</div>
+                    ${data.unresolvedLevels.length ? `<details><summary>另列 ${formatNumber(data.unresolved)} 口：按結算價虧損，無法確認出場</summary>
+                        ${data.unresolvedLevels.map(l => `<div class="levels-match">
+                            <span>${l.dates.map(md).join("、")}　${formatNumber(l.price)} 點</span>
+                            <b>新增 ${formatNumber(l.added)} · 配對 ${formatNumber(l.added - l.remaining)} · 另列 ${formatNumber(l.remaining)} 口</b></div>`).join("")}</details>` : ""}
                     ${data.matches.length ? `<details><summary>查看 ${data.matches.length} 筆減碼配對</summary>
                         ${data.matches.map(m => `<div class="levels-match">
                             <span>${md(m.entry)}　${formatNumber(m.price)} 點 → ${md(m.exit)}　${formatNumber(m.exitPrice)} 點</span>
@@ -1176,11 +1182,11 @@
             };
             return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}">
                 <h4>外資期貨剩餘口數推估</h4>
-                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日 · 最新減碼優先</div>
+                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日 · 近月結算 <strong>${formatNumber(view.settlement)}</strong> 點</div>
                 <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
                 <footer>
-                    從最新減碼往前，先扣最近且符合獲利條件的加碼。空方高點降低才沖，多方低點升高才沖，未配對的減碼不扣抵。<br>
-                    依外資單日增減推估，跨月不重置，不含期初部位與交易成本。價位並非實際成交價，剩餘口數不代表實際持倉。
+                    最新減碼先扣。假設空方在低點回補、多方在高點賣出，至少打平才配對。優先扣留到今日結算會虧的部位，同類先扣最近加碼。<br>
+                    續留只計結算時不虧的口數。帳面虧損且無法確認出場的餘量另列，不算平倉。跨月以近月價位推估，不含期初部位和交易成本，非實際持倉。
                     ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
                 </footer>
             </div>`;
