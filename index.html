@@ -1372,7 +1372,7 @@
                 </div>`;
             };
             return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}" data-version="recovery">
-                <div class="levels-title"><h4>外資期貨｜待回本價位</h4><time>${escapeHtml(view.date)}</time></div>
+                <div class="levels-title"><h4>期貨增減（含其位置）｜待回本價位</h4><time>${escapeHtml(view.date)}</time></div>
                 <div class="levels-period">最近 30 個營業日　·　${md(view.start)} 至 ${md(view.date)}　·　多空分檔試算　·　單位：口</div>
                 <div class="levels-prices"><span>當日高點 <b>${fmt(view.short.dayPrice)}</b></span>
                     <span>低點 <b>${fmt(view.long.dayPrice)}</b></span><span>近月結算 <b>${fmt(view.settlement)}</b> 點</span></div>

@@ -187,7 +187,7 @@ def send_followup_charts(report: dict, state: dict, token: str, chat_id: str) ->
         if not image:
             raise RuntimeError("外資價位資料不完整或截圖失敗，未記錄送達")
         response = send_telegram_document(
-            token, chat_id, caption=f"外資期貨｜待回本價位（{date}）｜30 個營業日多空分檔試算。舊約不列入當期，非實際持倉或行情預測。",
+            token, chat_id, caption=f"期貨增減（含其位置）｜待回本價位（{date}）｜30 個營業日多空分檔試算。舊約不列入當期，非實際持倉或行情預測。",
             filename=f"foreign-levels-{date.replace('/', '-')}.png", data=image,
         )
         message_id = response.get("result", {}).get("message_id")

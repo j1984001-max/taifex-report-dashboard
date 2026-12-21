@@ -619,7 +619,7 @@ def notify_result(report: dict, audit: dict, previous: dict) -> None:
                     raise RuntimeError(f"玩股網更正圖未完成：{key}")
                 caption = f"{date} 玩股網核對更正版"
                 if key == "foreign_levels":
-                    caption += "｜外資期貨待回本價位，分檔試算非實際持倉"
+                    caption += "｜期貨增減（含其位置）｜待回本價位，分檔試算非實際持倉"
                 if key == "option_week":
                     caption += "｜台指選擇權 BC、SC、BP、SP 五日未平倉變化"
                 record(key, send_telegram_document(token, chat_id, caption=caption,
