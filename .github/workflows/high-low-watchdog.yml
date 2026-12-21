@@ -31,6 +31,8 @@ jobs:
             .github/scripts
             taifex_calendar.py
             foreign_levels.py
+            daily_watch.py
+            us_market.py
           sparse-checkout-cone-mode: false
       - name: Check and dispatch high-low push
         env:

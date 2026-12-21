@@ -62,6 +62,7 @@ jobs:
           from zoneinfo import ZoneInfo
           from taifex_calendar import is_business_day
           from foreign_levels import levels_delivery_complete
+          from daily_watch import watch_delivery_complete
 
           now = datetime.now(ZoneInfo("Asia/Taipei"))
           today = now.strftime("%Y/%m/%d")
@@ -83,6 +84,7 @@ jobs:
               delivery
               and delivery.get("date") == expected
               and levels_delivery_complete(delivery, expected)
+              and watch_delivery_complete(delivery, expected)
               and delivery.get("highLowTelegram") is True
               and isinstance(message_ids, list)
               and len(message_ids) >= 3
@@ -166,6 +168,7 @@ jobs:
           python3 send_daily_push.py --date "${{ steps.delivery.outputs.date }}" --high-low-only --max-retries 0 --retry-delay 20 2>&1 | tee high-low-push-result.json
 
       - name: Verify high-low delivery
+        id: core_verified
         if: success() && steps.delivery.outputs.done != 'true' && steps.source.outputs.ready == 'true'
         env:
           TARGET_REPORT_DATE: ${{ steps.delivery.outputs.date }}
@@ -231,8 +234,27 @@ jobs:
           }, ensure_ascii=False))
           PY
 
-      - name: Complete option tables after verified delivery
+      - name: Send and verify the options week and US close charts
         if: success() && steps.send.outcome == 'success'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_REPORT_DATE: ${{ steps.delivery.outputs.date }}
+        run: |
+          python3 -u -c 'import os, send_daily_push as push; push.send_daily_watch(os.environ["TARGET_REPORT_DATE"])'
+          git fetch --quiet --no-tags origin refs/heads/main
+          python3 - <<'PY'
+          import json, os, subprocess
+          from daily_watch import watch_delivery_complete
+          date = os.environ["TARGET_REPORT_DATE"]
+          path = "snapshots/" + date.replace("/", "-") + ".delivery.json"
+          state = json.loads(subprocess.check_output(["git", "show", "FETCH_HEAD:" + path]))
+          if not watch_delivery_complete(state, date):
+              raise SystemExit(f"Daily watch receipts incomplete: {date}")
+          PY
+
+      - name: Complete option tables after verified delivery
+        if: ${{ !cancelled() && steps.send.outcome == 'success' && steps.core_verified.outcome == 'success' }}
         # The regular daily push still rebuilds the full report if TAIFEX stays slow.
         continue-on-error: true
         timeout-minutes: 6
@@ -270,6 +292,7 @@ jobs:
           import urllib.request
           from datetime import datetime, time
           from foreign_levels import levels_delivery_complete
+          from daily_watch import watch_delivery_complete
           from zoneinfo import ZoneInfo
 
           current = datetime.now(ZoneInfo("Asia/Taipei"))
@@ -298,6 +321,7 @@ jobs:
               delivery
               and delivery.get("date") == expected
               and levels_delivery_complete(delivery, expected)
+              and watch_delivery_complete(delivery, expected)
               and delivery.get("highLowTelegram") is True
               and isinstance(message_ids, list)
               and len(message_ids) >= 3
@@ -315,6 +339,23 @@ jobs:
           token = os.environ["TELEGRAM_BOT_TOKEN"]
           chat_id = os.environ["TELEGRAM_CHAT_ID"]
           run_url = os.environ["RUN_URL"]
+          if (delivery and delivery.get("date") == expected and delivery.get("highLowTelegram") is True
+                  and levels_delivery_complete(delivery, expected) and not watch_delivery_complete(delivery, expected)):
+              from daily_watch import watch_received
+              from send_daily_push import load_delivery_state, save_delivery_state, publish_snapshot, send_telegram_message
+              state = load_delivery_state(expected)
+              if state.get("watchAlertMessageId") or watch_delivery_complete(state, expected):
+                  sys.exit(0)
+              missing = [label for key, label in (("optionWeek", "選擇權五日變化"), ("usMarket", "美股收盤圖"))
+                         if not watch_received(state, expected, key)]
+              text = f"{expected} 高低點已送達，{'、'.join(missing)} 尚待補送。\n{run_url}"
+              result = send_telegram_message(token, chat_id, text)
+              message_id = result.get("result", {}).get("message_id")
+              if type(message_id) is int and message_id > 0:
+                  state["watchAlertMessageId"] = message_id
+                  save_delivery_state(expected, state)
+                  publish_snapshot(expected)
+              sys.exit(0)
           text = f"TAIFEX High-Low Fast Push 失敗\n請檢查 GitHub Actions：{run_url}"
           data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
           req = urllib.request.Request(

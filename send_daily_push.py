@@ -19,6 +19,9 @@ from email.message import EmailMessage
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from daily_watch import (SYMBOLS, WATCH_KEYS, market_path, market_ready, merge_market, watch_delivery_complete,
+                         watch_received, with_daily_watch)
+from us_market import get_us_market
 from foreign_levels import levels_delivery_complete, with_foreign_levels
 from server import (
     Handler,
@@ -464,6 +467,8 @@ def capture_report_screenshots(
     include_detail_sections: bool = True,
     include_weekly: bool = False,
     include_foreign_levels: bool = False,
+    include_option_week: bool = False,
+    include_us_market: bool = False,
 ) -> dict[str, bytes]:
     try:
         from playwright.sync_api import sync_playwright  # type: ignore
@@ -478,6 +483,8 @@ def capture_report_screenshots(
     if report:
         if include_foreign_levels:
             report = with_foreign_levels(report)
+        if include_option_week or include_us_market:
+            report = with_daily_watch(report)
         save_cached_report(cache_key(report_date, url), report)
     screenshots: dict[str, bytes] = {}
 
@@ -567,6 +574,22 @@ def capture_report_screenshots(
                             screenshots["foreign_levels"] = panel.screenshot(type="png")
                         else:
                             print("外資價位圖缺少完整 30 日資料或日期不符", flush=True)
+                    for requested, selector, key in (
+                        (include_option_week, "#optionWeek", "option_week"),
+                        (include_us_market, "#usMarketWatch", "us_market"),
+                    ):
+                        if not requested:
+                            continue
+                        page.locator("#optionWeek, #optionWeekError, #usMarketWatch").first.wait_for(timeout=15_000)
+                        panel = page.locator(selector)
+                        if panel.count() != 1 or panel.get_attribute("data-date") != report_date:
+                            continue
+                        if key == "option_week" and panel.locator("tbody tr").count() != 16:
+                            continue
+                        if key == "us_market" and panel.locator("article[data-status=ok] .us-candle").count() != 150:
+                            continue
+                        panel.evaluate("node => node.classList.add('is-capture')")
+                        screenshots[key] = panel.screenshot(type="png")
                     break
                 except Exception as exc:  # noqa: BLE001
                     print(json.dumps({
@@ -1038,7 +1061,7 @@ def resume_fast_report(expected_date: str) -> dict | None:
     if not isinstance(state, dict) or (state and state.get("date") != expected_date):
         return None
     if (high_low_delivery_complete(state) and weekly_delivery_complete(state)
-            and levels_delivery_complete(state, expected_date)):
+            and levels_delivery_complete(state, expected_date) and watch_delivery_complete(state, expected_date)):
         return None
     items = state.get("highLowTelegramItems")
     partial = isinstance(items, dict) and any(
@@ -1058,6 +1081,77 @@ def resume_fast_report(expected_date: str) -> dict | None:
     except (OSError, ValueError, KeyError, AttributeError, IndexError, TypeError):
         pass
     return None
+
+
+def send_daily_watch(date: str) -> None:
+    """Run only under the serialized fast workflow, after the original four charts."""
+    state = load_delivery_state(date)
+    pending = [key for key in WATCH_KEYS if not watch_received(state, date, key)]
+    if not pending:
+        return
+    if (state.get("date") != date or not high_low_delivery_complete(state)
+            or not weekly_delivery_complete(state) or not levels_delivery_complete(state, date)):
+        raise RuntimeError("原有四張圖仍待送達")
+    path, _ = snapshot_paths(date)
+    report = json.loads(path.read_text(encoding="utf-8"))
+    ready, reason = report_is_ready(report, mode="minimal", expected_date=date)
+    if not ready:
+        raise RuntimeError(reason)
+    report = with_daily_watch(report)
+    weekly, market = report["optionWeek"], report["usMarket"]
+    need_week = "optionWeek" in pending and not weekly.get("error")
+    need_us = "usMarket" in pending
+    if need_us and not market_ready(market, date):
+        try:
+            market = merge_market(date, market, get_us_market(date))
+            # A partial update is useful on the site but has no delivery receipt.
+            market_path(date).write_text(json.dumps(market, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+            report["usMarket"] = market
+        except (ValueError, OSError, TypeError, KeyError, RuntimeError) as exc:
+            print(f"美股日線待重試 {type(exc).__name__}", flush=True)
+            market = report["usMarket"] or {"instruments": {}}
+    render_us = need_us and market_ready(market, date)
+    shots = capture_report_screenshots(
+        date, report=report, include_high_low=False, include_detail_sections=False,
+        include_option_week=need_week, include_us_market=render_us,
+    ) if need_week or render_us else {}
+    token, chat_id = load_telegram_token(), os.environ.get("TELEGRAM_CHAT_ID", DEFAULT_TELEGRAM_CHAT_ID)
+    for key in pending:
+        if key == "optionWeek":
+            if not need_week:
+                continue
+            image = shots.get("option_week")
+            filename = "option-week"
+            caption = f"{date} 台指選擇權｜外資、自營商、投信與合計 · BC、SC、BP、SP 五日未平倉增減（口）"
+        else:
+            image = shots.get("us_market")
+            filename = "us-market"
+            if not render_us:
+                continue
+            quotes = market["instruments"]
+            tsm, vix = quotes["TSM"], quotes["VIX"]
+            caption = (f"{date} 美股觀察｜美東 {tsm['date']} 收盤\n"
+                       f"台積電 ADR　{tsm['bars'][-1]['close']:.2f} 美元 · {tsm['signal']}\n"
+                       f"VIX　{vix['bars'][-1]['close']:.2f} · {vix['signal']}（第 {vix['percentile60']:.1f} 百分位）\n"
+                       "SOX、那斯達克綜合、S&P 500 近 30 根日 K")
+        if not image:
+            continue
+        result = send_telegram_document(token, chat_id, caption=caption,
+                                        filename=f"{filename}-{date.replace('/', '-')}.png", data=image)
+        message_id = result.get("result", {}).get("message_id")
+        if type(message_id) is not int or message_id <= 0:
+            raise RuntimeError(f"{key} 未取得有效 Telegram 回執")
+        state[key + "Telegram"] = True
+        state[key + "TelegramMessageId"] = message_id
+        state[key + "TelegramDeliveredAt"] = datetime.now(TW_TZ).isoformat(timespec="seconds")
+        save_delivery_state(date, state)
+        publish_snapshot(date)
+        print(json.dumps({"date": date, "chart": key, "messageId": message_id}), flush=True)
+    if not watch_delivery_complete(state, date):
+        publish_snapshot(date)
+        missing = [key for key in pending if not watch_received(state, date, key)]
+        status = {k: market["instruments"].get(k, {}).get("status") for k in SYMBOLS} if need_us else {}
+        raise RuntimeError(f"尚待補送 {missing}。{weekly.get('error', '')} 美股狀態 {status}")
 
 
 def publish_option_details(expected_date: str) -> None:

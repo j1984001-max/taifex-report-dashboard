@@ -9,7 +9,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py taifex_calendar.py foreign_levels.py index.html ./
+COPY server.py taifex_calendar.py foreign_levels.py daily_watch.py us_market.py index.html ./
 COPY snapshots ./snapshots
 
 EXPOSE 8000

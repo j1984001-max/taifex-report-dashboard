@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 from foreign_levels import with_foreign_levels
+from daily_watch import with_daily_watch
 from taifex_calendar import is_business_day
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -1867,6 +1868,8 @@ def parse_option_contracts(table: list[list[str]]) -> list[dict[str, Any]]:
                 "tradeShortAmount": to_int(row[7]),
                 "tradeNetQty": to_int(row[8]),
                 "tradeNetAmount": to_int(row[9]),
+                # Keep an undisclosed OI distinct from a real zero in the weekly series.
+                **({"oiQtyMissing": True} if any(row[i].strip() in ("", "-", "--") for i in (10, 12, 14)) else {}),
                 "oiLongQty": to_int(row[10]),
                 "oiLongAmount": to_int(row[11]),
                 "oiShortQty": to_int(row[12]),
@@ -5233,6 +5236,13 @@ def build_report(
                 "monthlyContract": tx_reference["contract"],
                 "rows": option_contracts,
                 "institutionHistoryRows": institution_option_history_rows,
+                # Reuse the five prior TXO sessions already fetched. Keep today's
+                # source in D.rows so an evening correction is immediately visible.
+                "optionWeekHistory": {
+                    item["date"]: [{k: row[k] for k in ("institution", "optionSide", "oiLongQty", "oiShortQty",
+                                                       "oiNetQty", "oiQtyMissing") if k in row}
+                                   for row in item["rows"]] for item in option_history
+                },
                 "largeTraderOptionHistoryRows": large_trader_opt_history_rows,
                 "specificRows": [],
                 "specificPreviousDate": large_option_previous_date,
@@ -5697,7 +5707,7 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 report_url = f"{scheme}://{host}/{report_query}"
             payload, _ = cached_report(report_date, report_url, revalidate_snapshot=force_refresh)
-            body = json.dumps(with_foreign_levels(payload), ensure_ascii=False).encode("utf-8")
+            body = json.dumps(with_daily_watch(with_foreign_levels(payload)), ensure_ascii=False).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store" if not report_date or force_refresh else report_cache_control(payload))

@@ -159,3 +159,14 @@ To bootstrap after an outage, dispatch `high-low-prearm.yml` on main between
 15:00 and 23:59 Taipei after the current trading day's high-low receipt exists.
 This later window only arms a timer; it never sends the current day's report.
 A waiting backup is not evidence of delivery: inspect the dated delivery JSON.
+
+## 每日追蹤圖表
+
+自 2026/12/22 起，台灣期交所營業日 15:00 啟動原有的 High-Low Fast Push。
+待高低點、彙整、週契約和外資價位圖送達並核對後，沿用同一工作流程發送以下兩張 Telegram 圖表。
+網頁上方「每日追蹤」提供兩區的跳轉連結。
+
+- 選擇權表採用[期交所三大法人買賣權分計](https://www.taifex.com.tw/cht/3/callsAndPutsDate)的臺指選擇權未平倉口數。買權買方 BC、賣方 SC，賣權買方 BP、賣方 SP。外資、自營商、投信及三者合計逐日比較。連續 6 個收盤值計算 5 個交易日增減，包含契約到期的影響。當日值直接讀 D 表，17:00 核對若更正買方或賣方口數就重算更正圖。
+- 美股表採用報告日前已收盤的最新美東交易日，以[美股正常交易日](https://www.nyse.com/trade/hours-calendars)對齊。台積電 ADR 觀察收盤價與 5 日均線交叉、5 日均線轉折及 5 日與 20 日均線交叉。VIX 以近 60 日收盤排序，最低為 0、最高為 100，同值取平均名次，80 以上及 20 以下各標示相對高檔與低檔。SOX、Nasdaq Composite、S&P 500 與前兩項顯示 30 根日 K。以鉅亨網及 [Cboe](https://www.cboe.com/tradable-products/vix/vix-historical-data/) 為主，Yahoo Finance 備援。訊號僅描述已發生的變化。
+- 美股日線另存於 snapshots/YYYY-MM-DD.us-market.json，避免後續重建完整報表時覆蓋。歷史美股圖從 2026/12/21 開始。原有期交所日曆涵蓋至 2027 年，美股日曆至 2028 年，跨年維護時應核對交易所公告。
+- 同日送達回執為 optionWeekTelegramMessageId 和 usMarketTelegramMessageId。重試依各圖獨立回執補送，缺資料時不以零補值，原有四張圖和完整報表不依賴美股來源。Verify TAIFEX High-Low 的 live 驗證可重建六張截圖，全程不發送訊息。

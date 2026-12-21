@@ -12,6 +12,7 @@ from pathlib import Path
 
 import server
 from foreign_levels import FIRST_DELIVERY
+from daily_watch import FIRST_WATCH
 
 ROOT = Path(__file__).resolve().parent
 BASE = "https://www.wantgoo.com"
@@ -523,6 +524,10 @@ def notification_items(audit: dict) -> list[str]:
     if audit.get("date", "") >= FIRST_DELIVERY and any(
             item.get("field") in relevant for item in audit.get("differences", [])):
         required.append("foreign_levels")
+    if audit.get("date", "") >= FIRST_WATCH and any(
+            item.get("field", "").startswith("optionInstitutions.")
+            and item["field"].endswith((".oiLongQty", ".oiShortQty")) for item in audit.get("differences", [])):
+        required.append("option_week")
     return required
 
 
@@ -605,7 +610,8 @@ def notify_result(report: dict, audit: dict, previous: dict) -> None:
     if differences:
         if any(key not in items for key in required[1:]):
             shots = capture_report_screenshots(date, report=report, include_detail_sections=False, include_weekly=True,
-                                                include_foreign_levels="foreign_levels" in required)
+                                                include_foreign_levels="foreign_levels" in required,
+                                                include_option_week="option_week" in required)
             for key in required[1:]:
                 if key in items:
                     continue
@@ -614,6 +620,8 @@ def notify_result(report: dict, audit: dict, previous: dict) -> None:
                 caption = f"{date} 玩股網核對更正版"
                 if key == "foreign_levels":
                     caption += "｜外資期貨待回本價位，分檔試算非實際持倉"
+                if key == "option_week":
+                    caption += "｜台指選擇權 BC、SC、BP、SP 五日未平倉變化"
                 record(key, send_telegram_document(token, chat_id, caption=caption,
                                                    filename=f"wantgoo-{date.replace('/', '-')}-{key}.png", data=shots[key]))
     notification.update(complete=all(type(items.get(key)) is int and items[key] > 0 for key in required),
@@ -645,6 +653,8 @@ def reconcile_report(report: dict, reference: dict, *, dry_run: bool = True) -> 
         audit["differences"] = previous.get("differences", comparison["differences"])
         audit["summary"] = previous.get("summary", summary)
         audit["status"] = previous.get("status", summary["status"])
+        if previous.get("notification"):
+            audit["notification"] = previous["notification"]
     if comparison["differences"] and "originalReport" not in previous:
         audit["originalReport"] = report
     elif "originalReport" in previous:

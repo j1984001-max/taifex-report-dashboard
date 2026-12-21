@@ -8,6 +8,9 @@ on:
       - "server.py"
       - "taifex_calendar.py"
       - "foreign_levels.py"
+      - "daily_watch.py"
+      - "us_market.py"
+      - "publish_snapshot.py"
       - "send_daily_push.py"
       - "wantgoo_reconcile.py"
       - "index.html"
@@ -48,8 +51,8 @@ jobs:
         run: pip install -r requirements-test.txt
       - name: Verify reference values and delivery safeguards
         run: python3 -m unittest discover -s tests -v
-      - name: Verify independent 17:00 trigger routing
-        run: node --test tests/test_reference_trigger.mjs
+      - name: Verify reference triggers and report rendering
+        run: node --test tests/*.mjs
       - name: Cache Playwright browsers
         if: inputs.live == true
         uses: actions/cache@v4
@@ -61,7 +64,7 @@ jobs:
         run: |
           pip install playwright==1.59.0
           python3 -m playwright install --with-deps chromium
-      - name: Verify official current data and all four screenshots
+      - name: Verify official current data and all six screenshots
         if: inputs.live == true
         env:
           DEFER_OPTION_DETAILS: "1"

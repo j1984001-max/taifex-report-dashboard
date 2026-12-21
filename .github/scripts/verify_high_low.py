@@ -10,6 +10,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
+from daily_watch import market_ready
+from us_market import get_us_market
 from server import build_report, fast_fetch_attempt, latest_business_day
 from send_daily_push import capture_report_screenshots, report_is_ready, taifex_source_is_ready, weekly_view_is_ready
 
@@ -55,9 +57,14 @@ def main() -> None:
     build_seconds = round(time.monotonic() - started, 2)
     print(json.dumps({"date": report_date, "buildSeconds": build_seconds, "dataValidated": True}), flush=True)
 
+    report["usMarket"] = get_us_market(report_date)
+    if not market_ready(report["usMarket"], report_date):
+        raise RuntimeError("Incomplete US market data")
     screenshots = capture_report_screenshots(report_date, report=report, include_detail_sections=False,
-                                             include_weekly=True, include_foreign_levels=True)
-    required = ("high_low_cards", "high_low_summary", "weekly_quick_view", "foreign_levels")
+                                             include_weekly=True, include_foreign_levels=True,
+                                             include_option_week=True, include_us_market=True)
+    required = ("high_low_cards", "high_low_summary", "weekly_quick_view", "foreign_levels",
+                "option_week", "us_market")
     for key in required:
         data = screenshots.get(key)
         if not data:

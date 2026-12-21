@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from taifex_calendar import is_business_day
 from foreign_levels import levels_delivery_complete
+from daily_watch import watch_delivery_complete
 
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "j1984001-max/taifex-report-dashboard")
@@ -72,7 +73,7 @@ def cloudflare_cron_is_degraded() -> bool:
         return True
 
 
-def delivery_is_complete(report_date: str) -> bool:
+def delivery_is_complete(report_date: str, *, observed: dict | None = None) -> bool:
     slug = report_date.replace("/", "-")
     url = (
         f"https://raw.githubusercontent.com/{REPO}/main/snapshots/{slug}.delivery.json"
@@ -99,7 +100,12 @@ def delivery_is_complete(report_date: str) -> bool:
         return False
     if (payload.get("weeklyTelegram") is True and type(payload.get("weeklyTelegramMessageId")) is int
             and payload["weeklyTelegramMessageId"] > 0):
-        return True
+        complete = watch_delivery_complete(payload, report_date)
+        if observed is not None:
+            observed["watchOnlyPending"] = not complete
+        return complete
+    if not watch_delivery_complete(payload, report_date):
+        return False
     snapshot = request_json(f"https://raw.githubusercontent.com/{REPO}/main/snapshots/{slug}.json"
                             f"?cache_bust={time.time_ns()}")
     return (snapshot.get("meta", {}).get("date") == report_date
@@ -226,7 +232,8 @@ def run_release_watch(token: str, report_date: str, now: datetime) -> None:
         if now >= deadline:
             raise RuntimeError(f"No verified delivery before standby deadline: {report_date}")
         try:
-            if delivery_is_complete(report_date):
+            observed = {}
+            if delivery_is_complete(report_date, observed=observed):
                 print(json.dumps({"delivered": report_date, "observedAt": now.isoformat()}), flush=True)
                 return
             if fast_push_is_running(token):
@@ -240,10 +247,12 @@ def run_release_watch(token: str, report_date: str, now: datetime) -> None:
                     last_dispatch = datetime.now(TAIPEI)
                 time.sleep(15)
                 continue
-            if now - last_dispatch < timedelta(seconds=45):
+            watch_only = observed.get("watchOnlyPending")
+            if now - last_dispatch < timedelta(seconds=300 if watch_only else 45):
                 time.sleep(15)
                 continue
-            ready, reason = source_is_ready(report_date)
+            # The validated Taiwan snapshot is already available on a watch-only retry.
+            ready, reason = (True, "watch_only") if watch_only else source_is_ready(report_date)
         except (OSError, ValueError) as exc:
             print(f"Transient release check error: {type(exc).__name__}; retrying", flush=True)
             time.sleep(30)
