@@ -35,8 +35,19 @@ class SettlementRolloverTest(unittest.TestCase):
 
     def test_settlement_day_uses_the_contract_with_a_published_settlement(self):
         row = server.parse_tx_reference([["契約"], self.expiring, self.active])
+        self.assertEqual(row["expiringTx"], {"contract": "202611", "high": 41071, "low": 39385})
         self.assertEqual((row["contract"], row["settlement"], row["high"], row["low"]),
                          ("202612", 40332, 41205, 39523))
+
+    def test_refresh_preserves_final_range_for_same_session_and_month_only(self):
+        old = {"contract": "202611", "high": 41071, "low": 39385}
+        row = {"date": "2026/11/18", "contract": "202612", "futuresHigh": 41205}
+        previous = [{**row, "futuresHigh": 41200, "expiringTx": old}]
+        merged = server.merge_high_low_summary_rows([row], previous)
+        self.assertEqual(merged, [{**row, "expiringTx": old}])
+        self.assertNotIn("expiringTx", row)
+        for other in [{**row, "contract": "202701"}, {**row, "date": "2026/11/19"}]:
+            self.assertEqual(server.merge_high_low_summary_rows([other], previous)[0], other)
 
     def test_normal_day_keeps_near_month(self):
         self.expiring[11] = "41478"

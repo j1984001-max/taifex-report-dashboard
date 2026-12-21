@@ -601,11 +601,17 @@ def merge_high_low_summary_rows(
 ) -> list[dict[str, Any]]:
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # A partial refresh of the new front month must not erase the final old-month bar.
+    expiry = {(r["date"], r["contract"]): r["expiringTx"] for r in previous_rows
+              if r.get("date") and r.get("contract") and r.get("expiringTx")}
     for row in current_rows + previous_rows:
         date_text = str(row.get("date") or "")
         if not date_text or date_text in seen:
             continue
         seen.add(date_text)
+        old_bar = expiry.get((date_text, row.get("contract")))
+        if old_bar and not row.get("expiringTx"):
+            row = {**row, "expiringTx": old_bar}
         merged.append(row)
     return sorted(merged, key=lambda row: str(row.get("date") or ""), reverse=True)[:limit]
 
@@ -2204,7 +2210,10 @@ def fetch_tx_history_point(report_date: str) -> dict[str, Any] | None:
             if (point["date"] == table["date"] == report_date and re.fullmatch(r"\d{6}", contract)
                     and table["monthlyContract"] == contract and table["txSettlement"] == settlement
                     and all(type(n) is int and n > 0 for n in (settlement, low, high)) and low <= high):
-                return {"contract": contract, "high": high, "low": low, "settlement": settlement}
+                result = {"contract": contract, "high": high, "low": low, "settlement": settlement}
+                if point.get("expiringTx"):
+                    result["expiringTx"] = point["expiringTx"]
+                return result
         except (KeyError, IndexError, TypeError):
             pass
     return fetch_tx_reference_for_date(report_date)
@@ -2263,6 +2272,7 @@ def build_recent_futures_spot_range_rows(end_date: str, *, count: int = 5) -> li
                 "contract": futures_row.get("contract"),
                 "futuresHigh": futures_row.get("high"),
                 "futuresLow": futures_row.get("low"),
+                **({"expiringTx": futures_row["expiringTx"]} if futures_row.get("expiringTx") else {}),
                 "spotHigh": None if not spot_row else spot_row.get("high"),
                 "spotLow": None if not spot_row else spot_row.get("low"),
             }
@@ -3324,15 +3334,23 @@ def build_total_summary(
 
 
 def parse_tx_reference(table: list[list[str]]) -> dict[str, Any]:
+    expiring = None
     for row in table[1:]:
         if len(row) < 17:
             continue
         if row[0] == "TX" and re.fullmatch(r"\d{6}", row[1]):
             # The expiring row remains on settlement day, without a daily settlement.
             if row[11].strip() in {"", "-", "--"} or to_int(row[11]) <= 0:
+                try:
+                    high, low = to_int(row[3]), to_int(row[4])
+                    if 0 < low <= high:
+                        expiring = {"contract": row[1], "high": high, "low": low}
+                except ValueError:
+                    continue
                 continue
             return {
                 "contract": row[1],
+                **({"expiringTx": expiring} if expiring and expiring["contract"] < row[1] else {}),
                 "open": to_int(row[2]),
                 "high": to_int(row[3]),
                 "low": to_int(row[4]),

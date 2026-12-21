@@ -33,82 +33,91 @@ class ForeignLevelsTest(unittest.TestCase):
             subprocess.run([sys.executable, "-c", "import server; import foreign_levels"],
                            cwd=tmp, check=True, env={"PYTHONPATH": ""})
 
-    def test_december_18_screenshot_and_december_15_partial_cover(self):
+    def test_december_18_approved_ledger(self):
         view = levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]
-        self.assertEqual(view["start"], "2026/11/09")
-        self.assertEqual(view["settlement"], 38729)
+        self.assertEqual((view["start"], view["settlement"]), ("2026/11/09", 38729))
         short, long = view["short"], view["long"]
-        self.assertEqual((short["dayPrice"], short["dayChange"]), (39667, 1735))
-        self.assertEqual((long["dayPrice"], long["dayChange"]), (38400, -961))
-        self.assertEqual([(m["exit"], m["exitPrice"], m["qty"]) for m in short["matches"]
-                          if m["entry"] == "2026/12/15"], [("2026/12/16", 34982, 1204)])
-        self.assertEqual([(m["exit"], m["qty"]) for m in short["matches"] if m["entry"] == "2026/11/13"],
-                         [("2026/11/24", 265)])
-        self.assertEqual(long["dayExitPrice"], 39667)
-        self.assertEqual([(m["price"], m["qty"]) for m in long["matches"] if m["exit"] == DATE],
-                         [(38847, 961)])
-        self.assertEqual([(m["price"], m["qty"]) for m in long["matches"] if m["exit"] == "2026/12/17"],
-                         [(36987, 1430)])
-        self.assertEqual({l["price"]: l["remaining"] for l in short["levels"]},
-                         {39736: 1435, 39667: 1735, 39267: 913, 38981: 669})
-        self.assertEqual({l["price"]: l["remaining"] for l in short["unresolvedLevels"]},
-                         {38575: 934, 37673: 1943, 36786: 247})
-        self.assertEqual({l["price"]: l["remaining"] for l in long["levels"]}, {38337: 806, 38281: 291})
-        self.assertEqual({l["price"]: l["remaining"] for l in long["unresolvedLevels"]},
-                         {41130: 51, 40714: 1387, 38847: 370})
-        for side, key, total, unmatched in ((short, "foreignFuturesSellDay", 4752, 15228),
-                                             (long, "foreignFuturesBuyDay", 1097, 14958)):
-            self.assertEqual((side["remaining"], side["unmatched"]), (total, unmatched))
-            self.assertEqual(sum(l["remaining"] for l in side["levels"]), total)
-            self.assertEqual(sum(l["remaining"] for l in side["unresolvedLevels"]), side["unresolved"])
-            self.assertEqual(side["added"] - side["closed"], total + side["unresolved"])
-            self.assertEqual(sum(-min(0, r[key]) for r in self.rows), side["closed"] + unmatched)
-            for m in side["matches"]:
+        self.assertEqual((short["dayPrice"], short["dayChange"], short["openInterest"]), (39667, 1735, 108451))
+        self.assertEqual((long["dayPrice"], long["dayChange"], long["openInterest"]), (38400, -961, 3820))
+        self.assertEqual([(l["price"], l["remaining"]) for l in short["levels"]], [(39667, 2669)])
+        self.assertEqual(long["levels"], [])
+        for side, key, count, matched, expired in (
+                (short, "foreignFuturesSellDay", 22, 19490, 6295),
+                (long, "foreignFuturesBuyDay", 16, 17557, 8000)):
+            self.assertEqual((len(side["ledger"]), side["closed"], side["unresolved"]), (count, matched, expired))
+            self.assertEqual(sum(r["remaining"] for r in side["ledger"]), side["added"] - matched)
+            self.assertEqual(side["added"], matched + expired + side["remaining"])
+            self.assertEqual(sum(r["movedIn"] for r in side["ledger"]),
+                             sum(r["movedOut"] for r in side["ledger"]))
+            self.assertEqual(sum(max(0, -r[key]) for r in self.rows), side["closed"] + side["unmatched"])
+            for r in self.rows:
+                qty = sum(m["qty"] for m in side["matches"] if m["exit"] == r["date"])
+                self.assertLessEqual(qty, max(0, -r[key]))
+            for m in side["matches"] + side["moves"]:
                 self.assertLess(m["entry"], m["exit"])
-                self.assertTrue(m["price"] >= m["exitPrice"] if side is short else m["price"] <= m["exitPrice"])
+                self.assertTrue(m["price"] > m["exitPrice"] if side is short else m["price"] < m["exitPrice"])
+            for item in side["ledger"]:
+                self.assertGreaterEqual(item["remaining"], 0)
+                self.assertEqual(item["remaining"], item["added"] + item["movedIn"]
+                                 - item["closed"] - item["movedOut"])
 
-    def test_intraday_recovery_is_not_a_second_exit(self):
+    def test_moves_preserve_original_priority_and_do_not_double_count(self):
+        side = levels.build_foreign_levels(self.rows, DATE, 38729)["short"]
+        moves = [(m["exit"], m["exitPrice"], m["newPrice"], m["qty"])
+                 for m in side["moves"] if m["entry"] == "2026/11/23"]
+        self.assertEqual(moves, [("2026/11/25", 36500, 38890, 3865), ("2026/11/26", 38473, 39688, 2075),
+                                 ("2026/12/07", 38847, 40508, 1196)])
+        levels_by_price = {l["price"]: l for l in side["ledger"]}
+        for price, qty in [(37119, 0), (40508, 3479), (36786, 247), (44824, 265), (39667, 2669)]:
+            self.assertEqual(levels_by_price[price]["remaining"], qty)
+        self.assertEqual(levels_by_price[39667]["movedIn"], 934)
+        self.assertEqual(levels_by_price[38890]["movedIn"], 6148)
+
+    def test_recovery_checks_after_final_reentry_in_same_contract(self):
         view = levels.build_foreign_levels(self.rows, DATE, 38729)
         short, long = view["short"]["intraday"], view["long"]["intraday"]
         self.assertEqual((short["watchQty"], long["watchQty"]), (0, 0))
-        shorts = {o["price"]: o for o in short["observations"]}
-        longs = {o["price"]: o for o in long["observations"]}
-        self.assertNotIn(44824, shorts)
-        self.assertNotIn(35563, longs)
-        self.assertEqual(shorts[39667]["status"], "new")
-        self.assertIsNone(shorts[39667]["touchDate"])
-        for row, price, points, balance in ((shorts[38575], 38400, 175, 934), (longs[38847], 39667, 820, 370)):
-            self.assertLess(row["settlementPoints"], 0)
-            self.assertEqual((row["status"], row["touchDate"], row["touchPrice"], row["touchPoints"], row["remaining"]),
-                             ("today", DATE, price, points, balance))
-        self.assertFalse(shorts[38575]["crossMonth"])
-        self.assertTrue(longs[38847]["crossMonth"])
-        self.assertEqual((shorts[36786]["status"], shorts[36786]["touchDate"], shorts[36786]["touchPoints"],
-                          shorts[36786]["remaining"]), ("earlier", "2026/12/16", 1804, 247))
-        self.assertEqual(shorts[37673]["touchDate"], "2026/12/17")
-        for side in (view["short"], view["long"]):
-            self.assertEqual(sum(o["remaining"] for o in side["intraday"]["observations"]),
-                             side["remaining"] + side["unresolved"])
+        self.assertEqual((short["expiredGainQty"], long["expiredGainQty"], long["expiredMissQty"]),
+                         (6295, 6164, 1836))
+        misses = [(o["price"], o["remaining"], o["bestPrice"], o["bestDate"], o["bestPoints"])
+                  for o in long["observations"] if o["status"] == "expiredMiss"]
+        self.assertEqual(misses, [(40608, 51, 40508, "2026/12/07", -100),
+                                  (36987, 1785, 36899, "2026/12/16", -88)])
+        current = next(o for o in short["observations"] if not o["crossMonth"])
+        self.assertEqual((current["price"], current["settlementPoints"], current["sessions"]), (39667, 938, 0))
+        self.assertIsNone(current["touchDate"])
+        self.assertEqual([(m["exitPrice"], m["qty"]) for m in view["short"]["matches"]
+                          if m["entry"] == "2026/12/15"], [(34815, 1204)])
+
+    def test_missing_expiry_never_uses_the_new_month_range(self):
+        with mock.patch.object(levels, "_expiry_ranges", return_value={}):
+            def inspect_status():
+                data = levels.build_foreign_levels(self.rows, DATE, 38729)["long"]
+                return next(o["status"] for o in data["intraday"]["observations"] if o["price"] == 36987)
+
+            self.assertEqual(inspect_status(), "missingExpiry")
+            self.rows[2]["expiringTx"] = {"contract": "202612", "high": 36899, "low": 34815}
+            self.assertEqual(inspect_status(), "expiredMiss")
 
     def test_untouched_then_flat_without_reduction_and_no_same_day_exit(self):
         for side, direction in (("short", 1), ("long", -1)):
             for row in self.rows:
-                row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresLow=100, futuresHigh=100)
+                row.update(contract="202701", foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresLow=100, futuresHigh=100)
             entry = 100 - 10 * direction
             self.rows[1].update(futuresLow=entry - 2, futuresHigh=entry + 2,
                                 foreignFuturesSellDay=5, foreignFuturesBuyDay=5)
             data = levels.build_foreign_levels(self.rows, DATE, 100)[side]["intraday"]
             obs = data["observations"][0]
-            self.assertEqual((obs["status"], obs["settlementPoints"], data["watchQty"]), ("untouched", -8, 5))
-            self.assertIsNone(obs["touchPrice"])
+            self.assertEqual((obs["status"], obs["settlementPoints"], data["watchQty"]), ("watch", -8, 5))
+            self.assertIsNone(obs["touchDate"])
             self.rows[0]["futuresLow" if side == "short" else "futuresHigh"] = obs["price"]
             result = levels.build_foreign_levels(self.rows, DATE, 100)[side]
-            self.assertEqual((result["closed"], result["unresolved"], result["intraday"]["watchQty"]), (0, 5, 0))
-            self.assertEqual(result["intraday"]["observations"][0]["touchPoints"], 0)
+            self.assertEqual((result["closed"], result["unresolved"], result["intraday"]["watchQty"]), (0, 0, 0))
+            self.assertEqual(result["intraday"]["observations"][0]["status"], "retested")
 
     def test_only_residual_lots_are_tracked_even_at_the_highest_and_lowest_prices(self):
         for row in self.rows:
-            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresHigh=110, futuresLow=90)
+            row.update(contract="202701", foreignFuturesSellDay=0, foreignFuturesBuyDay=0, futuresHigh=110, futuresLow=90)
         for row, change in zip(self.rows, (3, -8, 5, -30)):
             row.update(foreignFuturesSellDay=change, foreignFuturesBuyDay=change)
         view = levels.build_foreign_levels(self.rows, DATE, 100)
@@ -119,7 +128,7 @@ class ForeignLevelsTest(unittest.TestCase):
     def test_newest_reduction_claims_nearest_earlier_lots_on_both_sides(self):
         rows = list(reversed(self.rows))
         for row in rows:
-            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
+            row.update(contract="202701", foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
         for row, (high, low, delta) in zip(rows[-5:], [
             (130, 70, 5), (120, 80, 7), (110, 90, -8), (100, 100, -4), (150, 60, 2),
         ]):
@@ -131,33 +140,38 @@ class ForeignLevelsTest(unittest.TestCase):
             self.assertEqual([(m["exit"], m["entry"], m["qty"]) for m in side["matches"]],
                              [(latest_exit, second, 4), (older_exit, second, 3), (older_exit, first, 5)])
             self.assertEqual(side["remaining"], 2)
-            self.assertEqual([level["dates"] for level in side["levels"]], [[today]])
+            self.assertEqual([level["date"] for level in side["levels"]], [today])
 
-    def test_break_even_no_forward_matching_and_group_same_price_after_matching(self):
+    def test_break_even_does_not_spend_reductions_or_match_later_entries(self):
         rows = list(reversed(self.rows))
         for row in rows:
-            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
+            row.update(contract="202701", foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
         for row, (high, low, delta) in zip(rows[-5:], [
             (110, 90, -100), (100, 100, 7), (100, 100, 8), (100, 100, -9), (110, 90, 3),
         ]):
             row.update(futuresHigh=high, futuresLow=low, foreignFuturesSellDay=delta, foreignFuturesBuyDay=delta)
         view = levels.build_foreign_levels(rows, DATE, 100)
         for side in (view["short"], view["long"]):
-            self.assertEqual([m["qty"] for m in side["matches"]], [8, 1])
-            self.assertEqual(sorted(l["remaining"] for l in side["levels"]), [3, 6])
-            self.assertEqual(side["unmatched"], 100)
+            self.assertEqual(side["matches"], [])
+            # At the later, better price the two lots move, but none are closed.
+            self.assertEqual(sorted(m["qty"] for m in side["moves"]), [7, 8])
+            self.assertEqual([(l["date"], l["added"], l["movedIn"], l["remaining"])
+                              for l in side["levels"]], [(DATE, 3, 15, 18)])
+            self.assertEqual(side["unmatched"], 109)
 
-    def test_prefer_at_risk_but_never_match_a_losing_exit(self):
+    def test_prefer_nearest_eligible_lot_not_settlement_loss(self):
         for row in self.rows:
-            row.update(foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
+            row.update(contract="202701", foreignFuturesSellDay=0, foreignFuturesBuyDay=0)
         # Mirror the short prices around 100 for the long side.
         for side, direction in (("short", 1), ("long", -1)):
             for row, (price, qty) in zip(self.rows, [(100, 0), (94, -4), (110, 7), (90, 2), (95, 5)]):
                 value = 100 + direction * (price - 100)
-                row.update(futuresHigh=value, futuresLow=value, foreignFuturesSellDay=qty, foreignFuturesBuyDay=qty)
+                row.update(contract="202701", futuresHigh=value, futuresLow=value, foreignFuturesSellDay=qty, foreignFuturesBuyDay=qty)
             data = levels.build_foreign_levels(self.rows, DATE, 100)[side]
-            self.assertEqual([(m["entry"], m["qty"]) for m in data["matches"]], [(self.rows[4]["date"], 4)])
-            self.assertEqual((data["remaining"], data["unresolved"]), (7, 3))
+            self.assertEqual([(m["entry"], m["qty"]) for m in data["matches"]], [(self.rows[2]["date"], 4)])
+            self.assertEqual((data["remaining"], data["intraday"]["watchQty"]), (10, 2))
+            self.assertEqual({o["status"]: o["remaining"] for o in data["intraday"]["observations"]},
+                             {"retested": 5, "watch": 2, "favorable": 3})
 
     def test_invalid_or_stale_settlement_does_not_substitute_a_previous_day(self):
         history = self.report["meta"]["txSettlementHistory"]
@@ -182,9 +196,9 @@ class ForeignLevelsTest(unittest.TestCase):
         self.report["meta"]["txSettlementHistory"][NEXT] = {"settlement": 38729}
         self.rows.insert(0, dict(before[0], date=NEXT, foreignFuturesSellDay=12, foreignFuturesBuyDay=0))
         view = levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]
-        self.assertEqual((view["start"], view["short"]["remaining"]), ("2026/11/10", 4764))
+        self.assertEqual((view["start"], view["short"]["remaining"]), ("2026/11/10", 2681))
         self.rows[0]["foreignFuturesSellDay"] = 13
-        self.assertEqual(levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]["short"]["remaining"], 4765)
+        self.assertEqual(levels.with_foreign_levels(self.report)["changeOverview"]["foreignLevels"]["short"]["remaining"], 2682)
         self.assertNotIn("foreignLevels", self.report["changeOverview"])
         self.assertEqual(self.rows[1:], before)
 

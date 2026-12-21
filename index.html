@@ -38,80 +38,62 @@
             letter-spacing: 0; container-type: inline-size;
         }
         .dark .foreign-levels { --line: #37465b; --muted: #b9c7d8; --paper: #0f172a; color: #f1f5f9; }
-        .foreign-levels.is-capture { width: 580px; padding: 22px 24px; box-sizing: border-box; }
+        .foreign-levels.is-capture { width: 748px; padding: 18px 22px; box-sizing: border-box; }
         .foreign-levels.is-capture details { display: none; }
-        .foreign-levels h4 { font-size: 22px; font-weight: 850; line-height: 1.35; }
+        .foreign-levels h4 { font-size: 25px; font-weight: 850; line-height: 1.35; }
         .foreign-levels .levels-period { font-size: 14px; margin: 6px 0 12px; color: var(--muted); }
-        .levels-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
-        .levels-side { --accent: #ba2944; --bar: #e04b66; min-width: 0; }
-        .levels-side.long { --accent: #047565; --bar: #099c82; }
-        .dark .levels-side { --accent: #fda4af; }
-        .dark .levels-side.long { --accent: #5eead4; }
-        .levels-side header {
-            display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
-            gap: 2px 12px; padding: 6px 0; border-top: 2px solid var(--bar); color: var(--accent);
+        .levels-title, .levels-prices, .levels-totals, .levels-side header {
+            display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px;
         }
-        .levels-side h5 { font-weight: 800; font-size: 18px; }
+        .levels-title time { font-size: 16px; font-weight: 750; }
+        .levels-prices { color: var(--muted); background: #f0f4f9; font-size: 15px; padding: 9px 10px; }
+        .levels-prices b { color: #203652; font-size: 17px; margin-left: 6px; }
+        .levels-focus { margin-top: 12px; border-top: 2px solid #20567c; padding: 8px 0; line-height: 1.6; }
+        .levels-focus h5, .levels-side h5 { font-size: 20px; font-weight: 800; }
+        .levels-focus h6 { font-size: 18px; font-weight: 750; margin: 12px 0 6px; }
+        .levels-focus p { font-size: 16px; margin: 4px 0; }
+        .foreign-levels small { font-size: 14px; font-weight: 500; color: var(--muted); }
+        .levels-side { --accent: #b62947; --wash: #fff3f4; margin-top: 16px; border-top: 2px solid var(--accent); }
+        .levels-side.long { --accent: #047965; --wash: #eaf8f4; }
+        .levels-side header { padding: 7px 0; color: var(--accent); }
         .levels-side header strong { font-size: 24px; }
-        .levels-side header span { font-size: 14px; font-weight: 700; }
-        .levels-side table { font-size: 15px; table-layout: fixed; }
-        .levels-side th, .levels-side td {
-            padding: 9px 6px; vertical-align: middle; border-color: var(--line); line-height: 1.35;
-            overflow-wrap: anywhere; text-align: right;
+        .levels-side header span { font-size: 15px; font-weight: 700; }
+        .levels-scroll { overflow-x: auto; }
+        .foreign-levels table { font-size: 16px; min-width: 640px; line-height: 1.45; }
+        .foreign-levels th, .foreign-levels td {
+            padding: 5px 6px; vertical-align: middle; white-space: nowrap; border-color: var(--line);
         }
-        .levels-side th { font-size: 13px; }
-        .levels-side :is(th,td):first-child { text-align: left; font-weight: 750; width: 20%; }
-        .levels-side :is(th,td):nth-child(2) { text-align: left; width: 13%; color: var(--muted); }
-        .levels-side :is(th,td):nth-child(5) { width: 17%; }
-        .levels-side :is(th,td):last-child { width: 25%; }
-        .levels-side .levels-current { background: #fff6d9; box-shadow: inset 4px 0 #e9a208; }
-        .dark .levels-side .levels-current { background: #463717; }
-        .levels-side .levels-current td:first-child { padding-left: 10px; }
-        .levels-today { display: inline-block; margin-left: 5px; padding: 2px 4px; font-size: 11px;
-            font-weight: 800; color: #653400; background: #ffdc80; border-radius: 3px; white-space: nowrap; }
-        .levels-change { font-weight: 800; font-size: 16px; }
-        .levels-change.num-neg { color: #057048; }
-        .dark .levels-change.num-neg { color: #6ee7b7; }
-        .dark .levels-change.num-pos { color: #fda4af; }
-        .levels-empty { color: var(--muted); }
-        .levels-price-date { display: none; }
-        .levels-size { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
-        .levels-size strong { min-width: 5.5ch; color: var(--accent); font-size: 16px; }
-        .levels-size i { flex: 1; height: 8px; background: var(--line); }
-        .levels-size b { display: block; height: 100%; min-width: 1px; background: var(--bar); }
-        .levels-day { margin-top: 9px; font-size: 14px; font-weight: 700; line-height: 1.6; }
-        .levels-total, .foreign-levels footer { font-size: 13px; line-height: 1.7; color: var(--muted); }
+        .foreign-levels th, .levels-side td:last-child { font-size: 14px; }
+        .foreign-levels td:first-child, .levels-side td:nth-child(7) { font-size: 17px; font-weight: 750; }
+        .foreign-levels .levels-expired { background: #fff6e2; color: #855113; }
+        .foreign-levels .levels-watch { background: #e9f2ff; color: #1f5087; }
+        .foreign-levels .levels-current { background: #fff4cc; box-shadow: inset 4px 0 #e9a208; }
+        .levels-muted { color: var(--muted); }
+        .levels-strong { color: var(--accent); font-weight: 800; }
+        .levels-in { color: #26548a; font-weight: 700; }
+        .levels-totals { padding: 8px 10px; background: var(--wash); font-size: 14px; }
+        .levels-totals b { color: var(--accent); font-size: 16px; }
         .foreign-levels footer { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+        .foreign-levels footer, .levels-note { color: var(--muted); font-size: 14px; line-height: 1.6; }
+        .levels-note { margin-top: 7px; }
         .foreign-levels summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-top: 8px; font-weight: 700; }
-        .levels-match { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between;
-            padding: 6px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
-        .levels-window { margin-top: 12px; border-top: 1px solid var(--line); }
-        .levels-window h6 { display: flex; flex-wrap: wrap; justify-content: space-between;
-            gap: 2px 8px; font-size: 14px; font-weight: 750; margin: 9px 0 5px; }
-        .levels-touch { display: grid; grid-template-columns: 1fr .8fr 1.65fr 1fr; align-items: center;
-            gap: 4px; text-align: right; padding: 6px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
-        .levels-touch > :first-child { text-align: left; }
-        .levels-touch small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
-        .levels-touch.labels { font-size: 12px; color: var(--muted); }
-        .levels-touch.today > :nth-child(3), .levels-touch.untouched strong { color: var(--accent); font-weight: 800; }
-        @container (max-width: 940px) { .levels-grid { grid-template-columns: minmax(0, 1fr); } }
-        @container (max-width: 490px) {
-            .foreign-levels h4 { font-size: 19px; }
-            .levels-side table, .levels-side th { font-size: 12px; }
-            .levels-side th, .levels-side td { padding: 8px 2px; }
-            .levels-side :is(th,td):first-child { width: 21%; }
-            .levels-side :is(th,td):nth-child(2) { display: none; }
-            .levels-side :is(th,td):nth-child(5) { width: 22%; }
-            .levels-side :is(th,td):last-child { width: 21%; }
-            .levels-side .levels-current td:first-child { padding-left: 6px; }
-            .levels-today { display: block; width: fit-content; margin: 2px 0 0; }
-            .levels-price-date { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
-            .levels-change { font-size: 13px; }
-            .levels-size { display: block; }
-            .levels-size strong { font-size: 13px; }
-            .levels-size i { display: block; height: 4px; margin-top: 3px; }
-            .levels-touch { font-size: 12px; gap: 2px; }
-            .levels-touch small, .levels-touch.labels { font-size: 11px; }
+        .levels-match { padding: 6px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+        .dark .levels-side { --accent: #fda4af; --wash: #402438; }
+        .dark .levels-side.long { --accent: #5eead4; --wash: #103636; }
+        .dark .levels-current { background: #493a13; }
+        .dark .levels-expired { background: #3a3021; color: #f7cd87; }
+        .dark .levels-watch, .dark .levels-prices { background: #1c334e; color: #d2e5fa; }
+        .dark .levels-prices b, .dark .levels-in { color: #c5dcff; }
+        .dark .foreign-levels .num-neg { color: #6ee7b7; }
+        .dark .foreign-levels .num-pos { color: #fda4af; }
+        @container (max-width: 660px) {
+            .foreign-levels h4, .levels-focus h5, .levels-side h5 { font-size: 18px; }
+            .levels-side header strong { font-size: 19px; }
+            .levels-scroll table { min-width: 545px; font-size: 14px; }
+            .levels-scroll th, .levels-scroll td { font-size: 13px; padding: 7px 4px; }
+            .levels-scroll :is(th, td):first-child { position: sticky; left: 0; background: var(--paper); }
+            .levels-scroll .levels-current td:first-child { background: #ffe88e; color: #273951; }
+            .levels-focus p { font-size: 14px; }
         }
         /* WantGoo-style tables (C/D) */
         .wantgoo-table {
@@ -1135,96 +1117,95 @@
 
         function renderForeignLevels(view, audit) {
             if (!view) return "";
-            if (view.error || !Number.isInteger(view.settlement)) return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error || "缺少當日結算價")}</p>`;
-            const maxQty = Math.max(1, ...[...view.short.levels, ...view.long.levels].map(l => l.remaining));
+            if (view.error || view.version !== "recovery") {
+                return `<p id="foreignLevelsError" role="status">外資價位推估暫缺：${escapeHtml(view.error || "等待新版資料")}</p>`;
+            }
+            const fmt = formatNumber;
             const md = date => escapeHtml(date.slice(5));
-            const intraday = (data, short) => {
-                if (!data.intraday) return "";
-                const {observations, watchQty} = data.intraday;
-                const priceLabel = short ? "低點" : "高點";
-                const row = o => {
-                    const hit = o.touchDate !== null;
-                    const when = o.status === "today" ? "當日" : hit ? md(o.touchDate) : "";
-                    const points = hit ? o.touchPoints : -o.settlementPoints;
-                    return `<div class="levels-touch ${o.status}" data-price="${o.price}">
-                        <b>${formatNumber(o.price)}<small>${md(o.date)}${o.crossMonth ? " 跨月" : ""}</small></b>
-                        <span>${formatNumber(o.remaining)}</span>
-                        <span>${hit ? when + "　" + formatNumber(o.touchPrice) : "未曾觸及"}</span>
-                        <strong>${hit ? (points ? "+" + formatNumber(points) : "打平") : (short ? "需跌 " : "需漲 ") + formatNumber(points)}</strong>
-                    </div>`;
-                };
-                const risk = observations.filter(o => o.settlementPoints < 0);
-                const retained = observations.filter(o => o.settlementPoints >= 0 && o.status !== "new");
-                const labels = `<div class="levels-touch labels"><span>加碼價</span><span>餘量</span><span>最近達標${priceLabel}</span><span>價差（點）</span></div>`;
-                return `<div class="levels-window">
-                    <h6>結算浮虧的盤中回本機會<span>未曾觸及 ${formatNumber(watchQty)} 口</span></h6>
-                    ${risk.length ? labels + risk.map(row).join("") : '<div class="levels-total">無結算浮虧餘量</div>'}
-                    ${retained.length ? `<details><summary>查看結算不虧部位的盤中機會</summary>${labels}${retained.map(row).join("")}</details>` : ""}
-                </div>`;
+            const labels = {
+                moved: "全數換出", partialMove: "扣後換出", closed: "已扣完",
+                day: "當日淨減", watch: "待回本", favorable: "當期有利", retested: "曾回本",
+                expiredGain: "推估出場", expiredFlat: "到期曾打平", expiredMiss: "到期未回本",
+                missingExpiry: "舊約缺行情"
             };
-            const side = (key, name) => {
-                const data = view[key];
-                const today = data.matches.filter(m => m.exit === view.date);
-                const unpaired = -data.dayChange - today.reduce((sum, m) => sum + m.qty, 0);
-                const parts = today.map(m => `${formatNumber(m.price)} 點配對 ${formatNumber(m.qty)} 口`);
-                if (unpaired > 0) parts.push(`未配對 ${formatNumber(unpaired)} 口`);
-                const exitLabel = key === "short" ? "假設低點回補" : "假設高點賣出";
-                // A reduction may happen at a price with no open lot. Keep this marker out of totals.
-                const rows = [...data.levels];
-                if (!rows.some(level => level.price === data.dayPrice)) {
-                    rows.push({ price: data.dayPrice, dates: [], remaining: 0 });
-                }
-                rows.sort((a, b) => b.price - a.price);
-                const renderLevel = level => {
-                    const current = level.price === data.dayPrice;
-                    const dates = level.dates.map(md).join("<br>");
-                    const change = data.dayChange === 0 ? "0" : formatSigned(data.dayChange);
-                    const direction = data.dayChange === 0 ? "" : signedClass(data.dayChange);
-                    const blank = '<span class="levels-empty">－</span>';
-                    return `<tr class="${current ? "levels-current" : ""}" data-price="${level.price}">
-                        <td>${formatNumber(level.price)}${current ? '<span class="levels-today">當日</span>' : ""}
-                            <span class="levels-price-date">${dates}</span></td>
-                        <td>${dates || blank}</td>
-                        <td>${level.remaining ? formatNumber(level.added) : blank}</td>
-                        <td>${level.remaining ? formatNumber(level.added - level.remaining) : blank}</td>
-                        <td>${current ? `<span class="levels-change ${direction}">${change}</span>` : blank}</td>
-                        <td><div class="levels-size">
-                            ${level.remaining ? `<i aria-hidden="true"><b style="width:${100 * level.remaining / maxQty}%"></b></i>` : ""}
-                            <strong>${formatNumber(level.remaining)}</strong>
-                        </div></td>
+            const groups = [
+                { data: view.short, name: "空方", short: true },
+                { data: view.long, name: "多方", short: false }
+            ];
+            const observations = groups.flatMap(({data, name, short}) =>
+                data.intraday.observations.map(o => ({...o, name, short})));
+            const watch = observations.filter(o => o.status === "watch");
+            const expired = observations.filter(o => o.status === "expiredMiss").sort((a,b) => b.price - a.price);
+            const table = (name, columns, body) => `<div class="levels-scroll">
+                <table aria-label="${name}"><thead><tr>${columns.map(c => `<th>${c}</th>`).join("")}</tr></thead>
+                <tbody>${body}</tbody></table></div>`;
+            const active = ({data, name}) => {
+                const positions = data.intraday.observations.filter(o => !o.crossMonth);
+                const summary = positions.map(o => {
+                    const gap = o.settlementPoints;
+                    const state = gap < 0 ? (o.status === "watch" ? "尚未回本" : "曾觸及成本") : (gap ? "有利" : "打平");
+                    return `${fmt(o.price)} 點、${fmt(o.remaining)} 口（${state}${gap ? "，" + fmt(Math.abs(gap)) + " 點" : ""}）`;
+                });
+                const empty = data.openInterest == null ? "無可定位的成本" :
+                    `未平倉 ${fmt(data.openInterest)} 口，無法從本表定位成本`;
+                return `<p><b>${name}</b>　${summary.join("；") || empty}。</p>`;
+            };
+            const focus = `<div class="levels-focus">
+                <h5>當期合約　｜　${watch.length ? "待回本 " + watch.length + " 檔" : "已定位的部位中，沒有待回本價位"}</h5>
+                ${watch.length ? table("當期待回本", ["推估成本","建倉日","方向","口數","距回本","未觸及天數"],
+                    watch.map(o => `<tr class="levels-watch"><td>${fmt(o.price)}</td><td>${md(o.date)}</td>
+                    <td>${o.name}</td><td>${fmt(o.remaining)}</td><td>${o.short ? "需跌" : "需漲"} ${fmt(-o.settlementPoints)} 點</td>
+                    <td>${o.sessions} 日</td></tr>`).join("")) : ""}
+                ${groups.map(active).join("")}
+                ${expired.length ? `<h6>舊約到期前未回本　<small>已到期，不計入當期</small></h6>
+                    ${table("到期未回本", ["推估成本","建倉日","方向","到期前餘額","最有利價","日期","差距"],
+                        expired.map(o => `<tr class="levels-expired"><td>${fmt(o.price)}</td><td>${md(o.date)}</td>
+                        <td>${o.name}</td><td>${fmt(o.remaining)}</td><td>${fmt(o.bestPrice)}</td>
+                        <td>${md(o.bestDate)}</td><td><b>${fmt(-o.bestPoints)} 點</b></td></tr>`).join(""))}` : ""}
+                ${observations.some(o => o.status === "missingExpiry") ? "<p>部分舊約缺到期行情，無法判定是否曾回本。</p>" : ""}
+                <div class="levels-note">從最後一次建倉或換價的下一個營業日起，比對同一合約的高低點。舊約未確認是否轉倉，不能視為目前成本或行情目標。</div>
+            </div>`;
+            const side = ({data, name, short}) => {
+                const rows = data.ledger.map(l => {
+                    const current = l.date === view.date;
+                    const style = current ? "levels-current" : l.status === "watch" ? "levels-watch" :
+                        l.status === "expiredMiss" ? "levels-expired" : "";
+                    const tone = ["favorable", "retested"].includes(l.status) ? "levels-strong" : style ? "" : "levels-muted";
+                    return `<tr class="${style}" data-price="${l.price}" data-status="${l.status}">
+                        <td>${fmt(l.price)}</td><td>${md(l.date)}</td>
+                        <td class="${l.change ? signedClass(l.change) : ""}">${l.change ? formatSigned(l.change) : 0}</td>
+                        <td class="${l.movedIn ? "levels-in" : "levels-muted"}">${fmt(l.movedIn)}</td>
+                        <td>${fmt(l.closed)}</td><td>${fmt(l.movedOut)}</td>
+                        <td class="${tone}">${l.status === "day" ? "－" : fmt(l.remaining)}</td>
+                        <td class="${tone}">${l.status === "day" && !l.change ? "當日持平" : labels[l.status]}</td>
                     </tr>`;
-                };
-                return `<div class="levels-side ${key}">
-                    <header><h5>${name}</h5>
-                        <span>不虧續留 ${data.levels.length} 檔 · 推估 <strong>${formatNumber(data.remaining)}</strong> 口</span>
-                    </header>
-                    <table aria-label="${name}推估剩餘口數">
-                        <thead><tr><th>價位<span class="levels-price-date">加碼日</span></th><th>加碼日</th><th>原增</th><th>配對</th><th>當日增減</th><th>續留口數</th></tr></thead>
-                        <tbody>${rows.map(renderLevel).join("")}</tbody>
-                    </table>
-                    <div class="levels-day">${md(view.date)}　${data.dayChange === 0 ? "無增減" : formatSigned(data.dayChange) + " 口"}${today.length ? "　" + exitLabel + "價 " + formatNumber(data.dayExitPrice) + " 點" : ""}${parts.length ? "：" + parts.join("、") : ""}</div>
-                    <div class="levels-total">30 日新增 ${formatNumber(data.added)} · 減碼配對 ${formatNumber(data.closed)} · 續留 ${formatNumber(data.remaining)} · 另列 ${formatNumber(data.unresolved)} 口</div>
-                    <div class="levels-total">未配對減碼 ${formatNumber(data.unmatched)} 口，不扣抵後續加碼。</div>
-                    ${intraday(data, key === "short")}
-                    ${data.unresolvedLevels.length ? `<details><summary>另列 ${formatNumber(data.unresolved)} 口：按結算價虧損，無法確認出場</summary>
-                        ${data.unresolvedLevels.map(l => `<div class="levels-match">
-                            <span>${l.dates.map(md).join("、")}　${formatNumber(l.price)} 點</span>
-                            <b>新增 ${formatNumber(l.added)} · 配對 ${formatNumber(l.added - l.remaining)} · 另列 ${formatNumber(l.remaining)} 口</b></div>`).join("")}</details>` : ""}
-                    ${data.matches.length ? `<details><summary>查看 ${data.matches.length} 筆減碼配對</summary>
-                        ${data.matches.map(m => `<div class="levels-match">
-                            <span>${md(m.entry)}　${formatNumber(m.price)} 點 → ${md(m.exit)}　${formatNumber(m.exitPrice)} 點</span>
-                            <b>沖 ${formatNumber(m.qty)} 口</b></div>`).join("")}</details>` : ""}
+                });
+                const events = [...data.matches, ...data.moves].sort((a,b) => b.exit.localeCompare(a.exit));
+                return `<div class="levels-side ${short ? "short" : "long"}">
+                    <header><h5>${name}　<small>${short ? "低點回補，高點再放空" : "高點賣出，低點再做多"}</small></h5>
+                        <span>當期推估 <strong>${fmt(data.remaining)}</strong> 口</span></header>
+                    ${table(name + "推估剩餘口數", ["價位","日期","當日增減","換入","已扣","換出","餘額","狀態"], rows.join(""))}
+                    <div class="levels-totals">
+                        <span>當期待回本 <b>${fmt(data.intraday.watchQty)}</b></span>
+                        <span>舊約推估出場 <b>${fmt(data.intraday.expiredGainQty)}</b></span>
+                        <span>舊約到期未回本 <b>${fmt(data.intraday.expiredMissQty)}</b></span>
+                    </div>
+                    <div class="levels-note">30 日淨增加碼 ${fmt(data.added)} 口，已配對扣除 ${fmt(data.closed)} 口。未配對減碼 ${fmt(data.unmatched)} 口，不扣抵後續加碼。</div>
+                    <details><summary>查看${name}回本紀錄與逐筆配對</summary>
+                        ${data.intraday.observations.map(o => `<div class="levels-match">${md(o.date)}　${fmt(o.price)} 點　${labels[o.status]}　${o.touchDate ? "首次回本 " + md(o.touchDate) : "未見回本紀錄"}　${o.bestDate ? "最有利價 " + md(o.bestDate) + " " + fmt(o.bestPrice) : "尚無後續行情"}</div>`).join("")}
+                        ${events.map(m => `<div class="levels-match">${md(m.exit)}　原單 ${md(m.entry)}　${fmt(m.price)} → ${fmt(m.exitPrice)}　${m.newPrice ? "換至 " + fmt(m.newPrice) : "扣除"}　${fmt(m.qty)} 口</div>`).join("")}
+                    </details>
                 </div>`;
             };
-            return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}">
-                <h4>外資期貨剩餘口數推估</h4>
-                <div class="levels-period">${escapeHtml(view.start)} 至 ${escapeHtml(view.date)} · 倒推 30 個營業日<br>
-                    當日高點 <strong>${formatNumber(view.short.dayPrice)}</strong> · 低點 <strong>${formatNumber(view.long.dayPrice)}</strong> · 近月結算 <strong>${formatNumber(view.settlement)}</strong></div>
-                <div class="levels-grid">${side("short", "空方 · 期貨高點")}${side("long", "多方 · 期貨低點")}</div>
-                <footer>
-                    最新減碼先扣，空方看低點、多方看高點。加碼次日起，打平才可配對，先扣結算浮虧、再按日期由近到遠。觸價不代表出場。<br>
-                    價差按最近達標日計；未觸及者列出從今日結算回本所需點數，非價格預測。<br>
-                    跨月以近月價位比較，未確認轉倉。未計成本，非實際持倉。
+            return `<div id="foreignLevels" class="foreign-levels" data-date="${escapeHtml(view.date)}" data-version="recovery">
+                <div class="levels-title"><h4>外資期貨｜待回本價位</h4><time>${escapeHtml(view.date)}</time></div>
+                <div class="levels-period">最近 30 個營業日　·　${md(view.start)} 至 ${md(view.date)}　·　多空分檔試算　·　單位：口</div>
+                <div class="levels-prices"><span>當日高點 <b>${fmt(view.short.dayPrice)}</b></span>
+                    <span>低點 <b>${fmt(view.long.dayPrice)}</b></span><span>近月結算 <b>${fmt(view.settlement)}</b> 點</span></div>
+                ${focus}${groups.map(side).join("")}
+                <footer><b>${md(view.date)} 外資未平倉　空方 ${fmt(view.short.openInterest)} 口　｜　多方 ${fmt(view.long.openInterest)} 口</b><br>
+                    黃色為當日，淡橘色為到期前未回本。舊約餘額為到期前最後的配對餘額。若曾有獲利機會，假設到期前出場；未回本者保留歷史紀錄，均不列入當期。<br>
+                    淨減量為扣除上限，最新減碼日先扣，優先配對日期最近且能獲利的原單。多空各自假設最佳成交順序，未計稅費，日線無法證實交易或機構意圖。
                     ${audit?.status === "corrected" ? " 當日來源已依玩股網更正。" : ""}
                 </footer>
             </div>`;

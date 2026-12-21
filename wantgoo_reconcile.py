@@ -613,7 +613,7 @@ def notify_result(report: dict, audit: dict, previous: dict) -> None:
                     raise RuntimeError(f"玩股網更正圖未完成：{key}")
                 caption = f"{date} 玩股網核對更正版"
                 if key == "foreign_levels":
-                    caption += "｜外資剩餘口數推估，非實際持倉"
+                    caption += "｜外資期貨待回本價位，分檔試算非實際持倉"
                 record(key, send_telegram_document(token, chat_id, caption=caption,
                                                    filename=f"wantgoo-{date.replace('/', '-')}-{key}.png", data=shots[key]))
     notification.update(complete=all(type(items.get(key)) is int and items[key] > 0 for key in required),

@@ -184,7 +184,7 @@ def send_followup_charts(report: dict, state: dict, token: str, chat_id: str) ->
         if not image:
             raise RuntimeError("外資價位資料不完整或截圖失敗，未記錄送達")
         response = send_telegram_document(
-            token, chat_id, caption=f"外資期貨剩餘口數推估（{date}）｜30 日倒推，空方看低點、多方看高點。盤中觸價不代表平倉，非實際持倉。",
+            token, chat_id, caption=f"外資期貨｜待回本價位（{date}）｜30 個營業日多空分檔試算。舊約不列入當期，非實際持倉或行情預測。",
             filename=f"foreign-levels-{date.replace('/', '-')}.png", data=image,
         )
         message_id = response.get("result", {}).get("message_id")
@@ -499,6 +499,8 @@ def capture_report_screenshots(
             for attempt in range(3):
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+                    # Tall panels scroll under the sticky navigation during element capture.
+                    page.add_style_tag(content="nav.sticky { visibility: hidden !important; }")
                     if include_high_low:
                         page.locator("h4", has_text="期貨高低點 x 前五大 / 前十大特定法人單日增減對照").first.wait_for(timeout=60_000)
                         high_low_block = page.locator("div.mt-5").filter(

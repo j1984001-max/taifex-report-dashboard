@@ -1,7 +1,9 @@
 """A rolling scenario based on daily changes, not a reconstruction of actual trades."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from taifex_calendar import is_business_day
 
@@ -18,96 +20,138 @@ def levels_delivery_complete(state: dict, date: str) -> bool:
             and type(message_id) is int and message_id > 0)
 
 
-def _intraday(rows: list[dict], lots: list[dict], *, short: bool, settlement: int) -> dict:
-    """A price touch is an opportunity, not evidence that more contracts closed."""
-    exit_key = "futuresLow" if short else "futuresHigh"
+# Older snapshots retained only the new front month. New rows carry the old
+# contract's range as well, taken from that same daily market response.
+def _expiry_ranges() -> dict:
+    path = Path(__file__).with_name("snapshots") / "tx-expiry-ranges.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _markets(rows: list[dict]) -> dict:
+    """Chronological bars for each actual delivery month, including its final session."""
+    ranges = _expiry_ranges()
+    markets = {}
+    previous = None
+    for row in reversed(rows):
+        code, date = row["contract"], row["date"]
+        if previous and previous != code:
+            old = row.get("expiringTx") or ranges.get(date) or {}
+            if (isinstance(old, dict) and old.get("contract") == previous and type(old.get("low")) is int
+                    and type(old.get("high")) is int and 0 < old["low"] <= old["high"]):
+                markets[previous].append((date, old["high"], old["low"], True))
+        markets.setdefault(code, []).append((date, row["futuresHigh"], row["futuresLow"], False))
+        previous = code
+    return markets
+
+
+def _observe(level: dict, bars: list, current: str, settlement: int, short: bool) -> dict:
+    # Start after the last entry or re-entry, never infer a second move on the same day.
+    direction = 1 if short else -1
+    expired = level["contract"] != current
+    later = [(day, low if short else high) for day, high, low, _ in bars if day > level["date"]]
+    margins = [(direction * (level["price"] - price), day, price) for day, price in later]
+    points, best_day, best_price = max(margins, key=lambda m: m[0], default=(None, None, None))
+    touch = next((m for m in margins if m[0] >= 0), None)
+    mark = None if expired else direction * (level["price"] - settlement)
+    if expired:
+        if points is not None and points > 0:
+            status = "expiredGain"
+        elif not bars[-1][3]:
+            status = "missingExpiry"
+        else:
+            status = "expiredFlat" if touch else "expiredMiss"
+    elif mark >= 0:
+        status = "favorable"
+    else:
+        status = "retested" if touch else "watch"
+    return {"date": level["date"], "contract": level["contract"], "price": level["price"],
+            "remaining": level["remaining"], "status": status, "settlementPoints": mark,
+            "touchDate": touch[1] if touch else None, "bestDate": best_day, "bestPrice": best_price,
+            "bestPoints": points, "sessions": len(later), "crossMonth": expired}
+
+
+def _match_side(rows: list[dict], markets: dict, *, short: bool, settlement: int) -> dict:
+    change_key = "foreignFuturesSellDay" if short else "foreignFuturesBuyDay"
+    price_key = "futuresHigh" if short else "futuresLow"
     direction = 1 if short else -1
     today = rows[0]
-    contracts = {r["date"]: r.get("contract") for r in rows}
-    observations = []
-    for lot in sorted(lots, key=lambda item: item["price"], reverse=True):
-        if not lot["remaining"]:
+    budget = {r["date"]: max(0, -r[change_key]) for r in rows}
+    ledger = {
+        r["date"]: {"date": r["date"], "contract": r["contract"], "price": r[price_key],
+                    "change": r[change_key], "added": max(0, r[change_key]), "movedIn": 0,
+                    "closed": 0, "movedOut": 0}
+        for r in rows
+    }
+    matches, moves = [], []
+    # Allocate reductions newest first, with the original addition date as
+    # priority even after a re-entry. Repricing changes price, not quantity.
+    for lot in ledger.values():
+        if not lot["added"]:
             continue
-        price, date = lot["price"], lot["date"]
-        # OHLC does not tell us which extreme happened first on the entry day.
-        touch = next((r for r in rows if r["date"] > date
-                      and direction * (price - r[exit_key]) >= 0), None)
-        if touch:
-            status = "today" if touch["date"] == today["date"] else "earlier"
+        source = lot
+        opportunities = []
+        for day, high, low, final in markets[lot["contract"]]:
+            if day <= lot["date"]:
+                continue
+            exit_price, new_price = (low, high) if short else (high, low)
+            if direction * (source["price"] - exit_price) <= 0:
+                continue
+            roll = not final and direction * (new_price - source["price"]) > 0
+            if budget[day] or roll:
+                opportunities.append((day, source, exit_price, roll))
+            if roll:
+                source = ledger[day]
+
+        # Reserve only the net decreases. Replay chronologically so a later
+        # match never removes units from an earlier re-entry.
+        available = lot["added"]
+        reserved = {}
+        for day, _, _, _ in reversed(opportunities):
+            qty = min(available, budget[day])
+            budget[day] -= qty
+            available -= qty
+            reserved[day] = qty
+        live = lot["added"]
+        for day, source, exit_price, roll in opportunities:
+            event = {"entry": lot["date"], "price": source["price"], "exit": day, "exitPrice": exit_price}
+            qty = reserved[day]
+            if qty:
+                live -= qty
+                source["closed"] += qty
+                matches.append({**event, "qty": qty})
+            if roll and live:
+                source["movedOut"] += live
+                ledger[day]["movedIn"] += live
+                moves.append({**event, "qty": live, "newPrice": ledger[day]["price"]})
+
+    observations, display = [], []
+    for level in sorted(ledger.values(), key=lambda item: -item["price"]):
+        level["remaining"] = level["added"] + level["movedIn"] - level["closed"] - level["movedOut"]
+        if not (level["added"] or level["movedIn"] or level["date"] == today["date"]):
+            continue
+        display.append(level)
+        if level["remaining"]:
+            observation = _observe(level, markets[level["contract"]], today["contract"], settlement, short)
+            observations.append(observation)
+            level["status"] = observation["status"]
+        elif level["movedOut"]:
+            level["status"] = "partialMove" if level["closed"] else "moved"
         else:
-            status = "new" if date == today["date"] else "untouched"
-        observations.append({
-            "date": date, "price": price, "remaining": lot["remaining"], "status": status,
-            "settlementPoints": direction * (price - settlement),
-            "touchDate": touch["date"] if touch else None,
-            "touchPrice": touch[exit_key] if touch else None,
-            "touchPoints": direction * (price - touch[exit_key]) if touch else None,
-            "crossMonth": bool(contracts[date] and today.get("contract") and contracts[date] != today["contract"]),
-        })
+            level["status"] = "closed" if level["added"] or level["movedIn"] else "day"
 
-    return {"observations": observations,
-            "watchQty": sum(o["remaining"] for o in observations if o["status"] == "untouched")}
+    def total(*statuses):
+        return sum(o["remaining"] for o in observations if o["status"] in statuses)
 
-
-def _match_side(rows: list[dict], *, short: bool, settlement: int) -> dict:
-    """Use the best possible intraday exit, then mark open lots to today's settlement."""
-    price_key, change_key = (("futuresHigh", "foreignFuturesSellDay") if short
-                             else ("futuresLow", "foreignFuturesBuyDay"))
-    exit_key = "futuresLow" if short else "futuresHigh"
-
-    def non_loss(entry: int, exit_price: int) -> bool:
-        return entry >= exit_price if short else entry <= exit_price
-
-    # Start each report with just the additions inside its 30-session window.
-    lots = [
-        {"date": row["date"], "price": row[price_key], "added": row[change_key], "remaining": row[change_key]}
-        for row in rows if row[change_key] > 0
-    ]
-    # Prefer closing lots that would lose at settlement. Stable sort keeps newest first within each group.
-    lots.sort(key=lambda lot: non_loss(lot["price"], settlement))
-    matches = []
-    unmatched = 0
-    for row in rows:
-        price, change = row[exit_key], row[change_key]
-        if change >= 0:
-            continue
-        reduction = -change
-        for lot in lots:
-            if not reduction:
-                break
-            if lot["date"] >= row["date"] or not lot["remaining"]:
-                continue
-            if not non_loss(lot["price"], price):
-                continue
-            qty = min(reduction, lot["remaining"])
-            lot["remaining"] -= qty
-            reduction -= qty
-            matches.append({"entry": lot["date"], "price": lot["price"], "exit": row["date"],
-                            "exitPrice": price, "qty": qty})
-        unmatched += reduction
-
-    # Pool only for display: matching must respect the original entry day.
-    by_price = {}
-    for lot in lots:
-        price = lot["price"]
-        level = by_price.setdefault(price, {"price": price, "dates": [], "added": 0, "remaining": 0})
-        level["dates"].append(lot["date"])
-        level["added"] += lot["added"]
-        level["remaining"] += lot["remaining"]
-    # A losing balance is not evidence of an exit. Keep it in a separate, auditable bucket.
-    levels, unresolved_levels = [], []
-    for price in sorted(by_price, reverse=True):
-        if by_price[price]["remaining"]:
-            target = levels if non_loss(price, settlement) else unresolved_levels
-            target.append(by_price[price])
-    added = sum(lot["added"] for lot in lots)
-    closed = sum(m["qty"] for m in matches)
-    unresolved = sum(level["remaining"] for level in unresolved_levels)
-    return {"levels": levels, "added": added, "closed": closed, "remaining": added - closed - unresolved,
-            "unresolved": unresolved, "unresolvedLevels": unresolved_levels,
-            "intraday": _intraday(rows, lots, short=short, settlement=settlement),
-            "unmatched": unmatched, "matches": matches, "dayChange": rows[0][change_key],
-            "dayPrice": rows[0][price_key], "dayExitPrice": rows[0][exit_key]}
+    levels = [l for l in display if l["remaining"] and l["contract"] == today["contract"]]
+    old = [l for l in display if l["remaining"] and l["contract"] != today["contract"]]
+    return {"ledger": display, "levels": levels, "added": sum(l["added"] for l in display),
+            "closed": sum(l["closed"] for l in display), "remaining": sum(l["remaining"] for l in levels),
+            "unresolved": sum(l["remaining"] for l in old), "unresolvedLevels": old,
+            "intraday": {"observations": observations, "watchQty": total("watch"),
+                         "expiredMissQty": total("expiredMiss"), "expiredGainQty": total("expiredGain")},
+            "unmatched": sum(budget.values()), "matches": sorted(matches, key=lambda m: m["exit"], reverse=True),
+            "moves": moves, "dayChange": today[change_key], "dayPrice": today[price_key],
+            "dayExitPrice": today["futuresLow" if short else "futuresHigh"]}
 
 
 def build_foreign_levels(rows: list[dict], date: str, settlement: int | None) -> dict:
@@ -123,14 +167,18 @@ def build_foreign_levels(rows: list[dict], date: str, settlement: int | None) ->
                     ("futuresHigh", "futuresLow", "foreignFuturesSellDay", "foreignFuturesBuyDay"))
                 or not 0 < row["futuresLow"] <= row["futuresHigh"]):
             raise ValueError(f"{row['date']} 期貨高低點或外資單日增減不完整")
+        code = row.get("contract")
+        if not isinstance(code, str) or len(code) != 6 or not code.isdigit() or not "01" <= code[4:] <= "12":
+            raise ValueError(f"{row['date']} 缺少期貨合約月份")
         expected -= timedelta(days=1)
         while not is_business_day(expected):
             expected -= timedelta(days=1)
     if type(settlement) is not int or not ordered[0]["futuresLow"] <= settlement <= ordered[0]["futuresHigh"]:
         raise ValueError("缺少當日近月台指期結算價或結算價超出當日區間")
-    return {"date": date, "start": ordered[-1]["date"], "settlement": settlement,
-            "short": _match_side(ordered, short=True, settlement=settlement),
-            "long": _match_side(ordered, short=False, settlement=settlement)}
+    markets = _markets(ordered)
+    return {"version": "recovery", "date": date, "start": ordered[-1]["date"], "settlement": settlement,
+            "short": _match_side(ordered, markets, short=True, settlement=settlement),
+            "long": _match_side(ordered, markets, short=False, settlement=settlement)}
 
 
 def with_foreign_levels(report: dict) -> dict:
@@ -145,6 +193,14 @@ def with_foreign_levels(report: dict) -> dict:
         history = meta.get("txSettlementHistory")
         point = history.get(date) if isinstance(history, dict) else None
         view = build_foreign_levels(rows, date, point.get("settlement") if isinstance(point, dict) else None)
+        institutions = report.get("tables", {}).get("B", {})
+        if institutions.get("date") == date:
+            for item in institutions.get("rows", []):
+                if item.get("product") == "臺股期貨" and item.get("institution") == "外資":
+                    for key, field in (("short", "oiShortQty"), ("long", "oiLongQty")):
+                        if type(item.get(field)) is int:
+                            view[key]["openInterest"] = item[field]
+                    break
     except (KeyError, TypeError, ValueError) as exc:
         view = {"error": str(exc)}
     return {**report, "changeOverview": {**overview, "foreignLevels": view}}
