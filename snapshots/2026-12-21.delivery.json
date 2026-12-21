@@ -16,5 +16,8 @@
   "weeklyTelegramMessageId": 4621,
   "weeklyTelegramDeliveredAt": "2026-12-21T15:01:42+08:00",
   "date": "2026/12/21",
-  "updatedAt": "2026-12-21T15:01:42+08:00"
+  "foreignLevelsTelegram": true,
+  "foreignLevelsTelegramMessageId": 4622,
+  "foreignLevelsTelegramDeliveredAt": "2026-12-21T15:01:44+08:00",
+  "updatedAt": "2026-12-21T15:01:44+08:00"
 }
