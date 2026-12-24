@@ -19,8 +19,11 @@
   "foreignLevelsTelegram": true,
   "foreignLevelsTelegramMessageId": 4661,
   "foreignLevelsTelegramDeliveredAt": "2026-12-24T15:03:07+08:00",
-  "updatedAt": "2026-12-24T15:03:12+08:00",
+  "updatedAt": "2026-12-24T15:03:15+08:00",
   "optionWeekTelegram": true,
   "optionWeekTelegramMessageId": 4662,
-  "optionWeekTelegramDeliveredAt": "2026-12-24T15:03:12+08:00"
+  "optionWeekTelegramDeliveredAt": "2026-12-24T15:03:12+08:00",
+  "usMarketTelegram": true,
+  "usMarketTelegramMessageId": 4663,
+  "usMarketTelegramDeliveredAt": "2026-12-24T15:03:15+08:00"
 }
